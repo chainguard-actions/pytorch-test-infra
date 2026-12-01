@@ -10,26 +10,41 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261109-192709** was hardened automatically. 1 finding(s) were identified and resolved across 1 iteration(s).
+Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261109-192709** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-action.yml points two composite steps at a mutable branch instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-uv@main` (Setup uv step) and `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main` (Get workflow job id step). If that branch changes, the new code runs in this action without review.
+action.yml has composite steps whose uses: references point to a branch instead of a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 114).
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:121`
+- `action.yml:114`
+
+### github-env-injection (severity: high)
+
+The 'Install dependencies' step writes 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. RUNNER_TEMP is an inherited process env var that this run: block reads but does not set, and it is written to $GITHUB_ENV without the required sanitization step (printf '%s' ... | tr -d '\n\r'). The $GITHUB_ENV path is also not quoted.
+
+Locations:
+
+- `action.yml:41`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses
+**Fixes applied:** unpinned-uses, github-env-injection
 
 **Notes:**
 
-Two `uses:` lines in action.yml pointed at the `main` branch: `pytorch/test-infra/.github/actions/setup-uv` and `get-workflow-job-id`. Both now point at commit 0569df511711f70601c984fe3a93dac324afc9ce, with a `# v20261109-192709` comment. I looked up the upstream tag v20261109-192709 and it resolves to that commit, so these sub-actions now run at the same commit as the release this action was built from. Nothing else in the file was changed, and I haven't run the action to test it.
+I fixed both findings in action.yml.
+
+- unpinned-uses: The two composite steps no longer point at `@main`. `setup-uv` and `get-workflow-job-id` are now pinned to commit 0569df511711f70601c984fe3a93dac324afc9ce, the upstream commit this mirror version was built from. lookup_action_sha confirmed that commit exists in pytorch/test-infra.
+- github-env-injection: The VIRTUAL_ENV value now has newlines and carriage returns stripped (`printf '%s' ... | tr -d '\n\r'`) before it is written, and `$GITHUB_ENV` is now quoted.
+
+I also hardened two writes the findings didn't list. The DEVICE_NAME write now quotes `$GITHUB_ENV`. The DEVICE_TYPE write, which comes from command output, gets the same newline stripping and quoting.
+
+The venv path, device detection and upload logic are unchanged. Nothing was run, so these edits are untested.
 
