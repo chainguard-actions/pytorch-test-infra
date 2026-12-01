@@ -16,16 +16,16 @@ Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v202611
 
 ### unpinned-uses (severity: high)
 
-action.yml has composite steps that reference actions by the mutable branch `@main` instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-uv@main` and `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`.
+action.yml has composite steps that point to a mutable branch instead of a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'. Pin both to a commit SHA.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:114`
+- `action.yml:119`
 
 ### github-env-injection (severity: high)
 
-The 'Install dependencies' step writes `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. RUNNER_TEMP is a process env var that this composite action inherits, not one the same run: script sets, so under this check it counts as workflow-controlled. The value is written to GITHUB_ENV without first running it through `printf '%s' ... | tr -d '\n\r'`.
+In the 'Install dependencies' step, the line 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV' writes $RUNNER_TEMP to $GITHUB_ENV. RUNNER_TEMP is an inherited process env var that this run: script reads but does not set, so it counts as untrusted. It is written without the printf '%s' ... | tr -d '\n\r' sanitization step. A value containing newlines could add arbitrary environment variables. Sanitize it into a local variable first, then write that, and quote "$GITHUB_ENV".
 
 Locations:
 
@@ -39,11 +39,10 @@ Locations:
 
 **Notes:**
 
-Both findings are fixed in action.yml.
+I fixed both findings in action.yml.
 
-1. unpinned-uses: The two `uses:` lines (setup-uv and get-workflow-job-id) pointed at `@main`. They now point at pytorch/test-infra@d50cbade0e174f113111122f50b7a814b9b4c61d with a `# v20261125-223308` comment. That is the upstream commit this mirror version was built from, and lookup_action_sha confirmed it exists.
+- unpinned-uses: The setup-uv and get-workflow-job-id steps now point at commit d50cbade0e174f113111122f50b7a814b9b4c61d instead of the `main` branch, with a `# main` comment kept for readability. That's the upstream_commit this mirror version was built from, and I confirmed the SHA with lookup_action_sha.
+- github-env-injection: The VIRTUAL_ENV value is now put in a local variable and run through `printf '%s' ... | tr -d '\n\r'` before it's written, and `$GITHUB_ENV` is now quoted.
 
-2. github-env-injection: In the 'Install dependencies' step, the VIRTUAL_ENV path is now passed through `printf '%s' ... | tr -d '\n\r'` before it is written to `$GITHUB_ENV`, and `$GITHUB_ENV` is quoted.
-
-One change beyond the findings: the 'Get device type' step writes DEVICE_TYPE (a value read from the device tools) to `$GITHUB_ENV`. I strip newlines from it the same way before the write. The step still fails if DEVICE_TYPE is unset, as it did upstream, because `set -u` still applies.
+I also changed two lines the findings didn't flag. The DEVICE_TYPE value written to `$GITHUB_ENV` comes from command output, so I strip newlines from it the same way. On the DEVICE_NAME write, I only added quotes around `$GITHUB_ENV`. Nothing has been run or tested since the edits.
 
