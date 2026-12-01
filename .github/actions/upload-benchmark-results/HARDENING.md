@@ -10,26 +10,34 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261125-022556** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
+Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261125-022556** was hardened automatically. 3 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-action.yml has composite steps whose uses: refs point at a mutable branch instead of a 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 115). Pin both to a full commit SHA.
+action.yml references composite steps by mutable branch instead of a 40-char commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:115`
+- `action.yml:117`
 
 ### github-env-injection (severity: high)
 
-The 'Install dependencies' step writes 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. RUNNER_TEMP is a process env var this script reads but does not set. A composite action inherits env from the calling workflow, so the check counts this value as workflow-controlled. It is written to $GITHUB_ENV without first being cleaned with printf '%s' ... | tr -d '\n\r'. Clean the value before the write and quote "$GITHUB_ENV".
+Step 'Install dependencies' writes a value derived from the inherited process env var RUNNER_TEMP to $GITHUB_ENV without sanitization: 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. Composite actions inherit env from the caller, so apply printf '%s' ... | tr -d '\n\r' before writing.
 
 Locations:
 
 - `action.yml:41`
+
+### github-env-injection (severity: high)
+
+Step 'Get device type' writes DEVICE_TYPE to $GITHUB_ENV without sanitization: 'echo "DEVICE_TYPE=$DEVICE_TYPE" >> $GITHUB_ENV'. The script picks a branch based on the inherited env var DEVICE_NAME. If no branch matches, it writes an inherited DEVICE_TYPE value as-is, and the tool output it captures may contain newlines. Sanitize it with printf '%s' "$DEVICE_TYPE" | tr -d '\n\r' first.
+
+Locations:
+
+- `action.yml:99`
 
 ## Iteration Notes
 
@@ -39,11 +47,5 @@ Locations:
 
 **Notes:**
 
-I fixed both findings in action.yml.
-
-1. unpinned-uses: the two sub-actions, setup-uv and get-workflow-job-id, were pointing at the `main` branch. I pinned both to commit 13fc79c71b9a7c86a46d898782991a6418778f0b and kept `# main` as a comment. This is the upstream commit this mirror was built from, so the sub-actions now match the rest of the action. I didn't call lookup_action_sha to check it, because the commit came from the request itself rather than from resolving a tag.
-
-2. github-env-injection: in the 'Install dependencies' step, the venv path is now cleaned with `printf '%s' ... | tr -d '\n\r'` before it is written to $GITHUB_ENV, and "$GITHUB_ENV" is now quoted.
-
-Nothing was run or tested.
+Pinned the setup-uv and get-workflow-job-id sub-actions to pytorch/test-infra commit 13fc79c71b9a7c86a46d898782991a6418778f0b. I picked this commit because it is upstream_commit, the commit this mirror version was built from, and confirmed it with lookup_action_sha. Each pin keeps a '# main' comment. The values written to GITHUB_ENV for VIRTUAL_ENV, DEVICE_TYPE and DEVICE_NAME now go through printf '%s' ... | tr -d '\n\r' first, and $GITHUB_ENV is quoted. DEVICE_NAME was not listed in the findings; I sanitized it too to be safe. The behaviour under set -u is unchanged: if DEVICE_TYPE is unset, the step still fails as it did upstream. Nothing was run or tested.
 
