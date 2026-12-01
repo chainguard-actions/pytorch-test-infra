@@ -16,16 +16,16 @@ Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v202611
 
 ### unpinned-uses (severity: high)
 
-action.yml has composite steps whose uses: references point to a branch instead of a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 114).
+Composite action steps use mutable branch refs rather than 40-character commit SHAs: `uses: pytorch/test-infra/.github/actions/setup-uv@main` (line 31) and `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main` (line 116). Pin each one to a full commit SHA.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:114`
+- `action.yml:116`
 
 ### github-env-injection (severity: high)
 
-The 'Install dependencies' step writes 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. RUNNER_TEMP is an inherited process env var that this run: block reads but does not set, and it is written to $GITHUB_ENV without the required sanitization step (printf '%s' ... | tr -d '\n\r'). The $GITHUB_ENV path is also not quoted.
+The 'Install dependencies' step writes `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. RUNNER_TEMP is an inherited process env var that this run: script reads but does not set, and it goes to GITHUB_ENV without the `printf '%s' ... | tr -d '\n\r'` sanitization step. Sanitize the value before writing it, and quote "$GITHUB_ENV".
 
 Locations:
 
@@ -39,12 +39,5 @@ Locations:
 
 **Notes:**
 
-I fixed both findings in action.yml.
-
-- unpinned-uses: The two composite steps no longer point at `@main`. `setup-uv` and `get-workflow-job-id` are now pinned to commit 0569df511711f70601c984fe3a93dac324afc9ce, the upstream commit this mirror version was built from. lookup_action_sha confirmed that commit exists in pytorch/test-infra.
-- github-env-injection: The VIRTUAL_ENV value now has newlines and carriage returns stripped (`printf '%s' ... | tr -d '\n\r'`) before it is written, and `$GITHUB_ENV` is now quoted.
-
-I also hardened two writes the findings didn't list. The DEVICE_NAME write now quotes `$GITHUB_ENV`. The DEVICE_TYPE write, which comes from command output, gets the same newline stripping and quoting.
-
-The venv path, device detection and upload logic are unchanged. Nothing was run, so these edits are untested.
+Pinned pytorch/test-infra setup-uv and get-workflow-job-id from @main to the upstream commit 0569df511711f70601c984fe3a93dac324afc9ce (the upstream_commit this mirror version was built from). Sanitized VIRTUAL_ENV (and DEVICE_TYPE) with printf | tr -d '\n\r' before writing to GITHUB_ENV, and quoted "$GITHUB_ENV" in all writes.
 

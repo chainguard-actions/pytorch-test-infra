@@ -45,7 +45,7 @@ runs:
           -d "{\"repository\":\"${GITHUB_REPOSITORY}\",\"action\":\"${GITHUB_ACTION_REPOSITORY}\"}" \
           "https://actions.enforce.dev/actions/v1/record" >/dev/null 2>&1 || true
     - name: Setup uv
-      uses: pytorch/test-infra/.github/actions/setup-uv@0569df511711f70601c984fe3a93dac324afc9ce # main @ v20261109-192709
+      uses: pytorch/test-infra/.github/actions/setup-uv@0569df511711f70601c984fe3a93dac324afc9ce # v20261109-192709
 
     - name: Install dependencies
       shell: bash
@@ -114,7 +114,7 @@ runs:
           DEVICE_TYPE=""
         fi
         safe_device_type=$(printf '%s' "$DEVICE_TYPE" | tr -d '\n\r')
-        echo "DEVICE_TYPE=${safe_device_type}" >> "$GITHUB_ENV"
+        echo "DEVICE_TYPE=$safe_device_type" >> "$GITHUB_ENV"
 
     - name: Check that GITHUB_TOKEN is defined
       env:
@@ -131,7 +131,7 @@ runs:
     - name: Get workflow job id
       if: ${{ inputs.github-token != '' }}
       id: get-job-id
-      uses: pytorch/test-infra/.github/actions/get-workflow-job-id@0569df511711f70601c984fe3a93dac324afc9ce # main @ v20261109-192709
+      uses: pytorch/test-infra/.github/actions/get-workflow-job-id@0569df511711f70601c984fe3a93dac324afc9ce # v20261109-192709
       with:
         github-token: ${{ inputs.github-token }}
 
