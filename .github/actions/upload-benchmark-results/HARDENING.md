@@ -16,20 +16,20 @@ Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v202611
 
 ### unpinned-uses (severity: high)
 
-action.yml references composite steps by a mutable branch ref instead of a 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'.
+action.yml points to outside actions by a branch name (@main) instead of a full 40-character commit SHA, so whatever is pushed to that branch runs next time: `uses: pytorch/test-infra/.github/actions/setup-uv@main` (line 31) and `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main` (line 115).
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:118`
+- `action.yml:115`
 
 ### github-env-injection (severity: high)
 
-The 'Install dependencies' step writes a value built from the inherited process env var RUNNER_TEMP to $GITHUB_ENV ('echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'). It does not run the value through printf '%s' ... | tr -d '\n\r' first. This composite action does not set that variable itself, so the check treats it as workflow-controlled.
+The 'Install dependencies' step writes `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. RUNNER_TEMP is read from the environment this composite action inherits; the script does not set it. The value goes into $GITHUB_ENV without the required `printf '%s' ... | tr -d '\n\r'` step, so a newline in it could add extra variables to $GITHUB_ENV. Clean the value before writing it, and quote "$GITHUB_ENV".
 
 Locations:
 
-- `action.yml:40`
+- `action.yml:41`
 
 ## Iteration Notes
 
@@ -39,5 +39,5 @@ Locations:
 
 **Notes:**
 
-I pinned the two sub-actions from the same repo, pytorch/test-infra (setup-uv and get-workflow-job-id), to bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c. That is the upstream commit this version was built from, not today's main, so the sub-actions stay in step with the rest of the action; the '# main' comment is kept. I took this SHA from the request and did not run lookup_action_sha. In the 'Install dependencies' step, the VIRTUAL_ENV value built from RUNNER_TEMP now has newlines stripped with printf '%s' ... | tr -d '\n\r' before it is written to "$GITHUB_ENV" (now quoted). Nothing was run to test these edits. Not flagged and left unchanged: the device-detection steps also write DEVICE_NAME and DEVICE_TYPE to $GITHUB_ENV without stripping newlines, and DEVICE_TYPE comes from command output.
+Pinned both pytorch/test-infra sub-actions (setup-uv, get-workflow-job-id) to bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c, the upstream commit this version was built from, with a '# main' comment. The VIRTUAL_ENV value is now stripped of newlines and carriage returns with printf | tr -d '\n\r' before it goes into "$GITHUB_ENV", and "$GITHUB_ENV" is quoted. In the same file, I also quoted $GITHUB_ENV in the DEVICE_NAME and DEVICE_TYPE writes, and strip newlines from DEVICE_TYPE because it comes from command output. Nothing was run to test these changes.
 
