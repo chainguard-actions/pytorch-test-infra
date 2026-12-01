@@ -16,7 +16,7 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ### script-injection (severity: high)
 
-Rule (a): the 'Gather the metadata' step puts the expression ${{ inputs.venv }} straight into its run: script: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is pasted into the script before the shell runs it, so whoever calls the action can make it run any shell code they choose. Fix: pass the input in through env: (e.g. VENV: ${{ inputs.venv }}) and use "$VENV" in the script.
+Rule (a) is violated: the expression ${{ inputs.venv }} is placed directly into the 'Gather the metadata' run: script, in `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script text before bash parses it, so a crafted input containing quotes or $(...) runs commands. Fix: pass inputs.venv through an env: variable (e.g. VENV) and use "$VENV", quoted.
 
 Locations:
 
@@ -25,7 +25,7 @@ Locations:
 
 ### unpinned-uses (severity: high)
 
-A composite step uses a branch ref instead of a full commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. A branch can be moved to different code at any time, so this is a supply-chain risk. Pin it to a full 40-character commit SHA.
+A composite step points to a branch instead of a full commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin it to a 40-character commit SHA.
 
 Locations:
 
@@ -55,5 +55,5 @@ Locations:
 
 **Notes:**
 
-Moved inputs.venv into the step's env as VENV and referenced it as "${VENV}". Pinned pytorch/test-infra/.github/actions/get-workflow-job-id to upstream_commit 0569df511711f70601c984fe3a93dac324afc9ce (the test-infra commit this action version was built from) with '# main' comment.
+Moved inputs.venv into a VENV env var and quoted it as "${VENV}" everywhere it is used. Pinned pytorch/test-infra/.github/actions/get-workflow-job-id to commit 0569df511711f70601c984fe3a93dac324afc9ce (# main). That commit is the upstream commit this action version was built from, and lookup_action_sha confirmed it exists. Nothing was run or re-scanned after the edits.
 

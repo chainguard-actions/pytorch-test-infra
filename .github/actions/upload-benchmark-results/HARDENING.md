@@ -10,34 +10,26 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261109-192709** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
+Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261109-192709** was hardened automatically. 1 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-Composite action steps use mutable branch refs instead of full 40-char commit SHAs: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'.
+action.yml has composite steps that reference actions by a branch name instead of a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'. Pin both to a commit SHA.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:118`
-
-### github-env-injection (severity: high)
-
-'Install dependencies' step writes a value derived from the inherited process env var RUNNER_TEMP to $GITHUB_ENV without sanitization: 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. RUNNER_TEMP is read, not computed, in this run block, so the check treats it as workflow-controlled. Clean it first with printf '%s' "$RUNNER_TEMP" | tr -d '\n\r', then write the result to "$GITHUB_ENV".
-
-Locations:
-
-- `action.yml:41`
+- `action.yml:113`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses, github-env-injection
+**Fixes applied:** unpinned-uses
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/setup-uv and get-workflow-job-id to commit 0569df511711f70601c984fe3a93dac324afc9ce. I took this SHA from the request's upstream_commit, which is the test-infra commit this action version was built from. I did not look it up with lookup_action_sha, and it is not the current tip of main. In the 'Install dependencies' step, RUNNER_TEMP now has newlines and carriage returns stripped (printf | tr -d '\n\r') before the VIRTUAL_ENV line is written to $GITHUB_ENV, and $GITHUB_ENV is now quoted. Separately, the steps that run Python scripts point to them with $GITHUB_ACTION_PATH/../../scripts. That only works if the mirror keeps the same folder layout as test-infra. I didn't change those paths.
+I pinned both composite sub-actions in action.yml to commit 0569df511711f70601c984fe3a93dac324afc9ce. They are pytorch/test-infra/.github/actions/setup-uv and get-workflow-job-id, which were referenced as @main. That commit is the upstream_commit this mirror version (v20261109-192709) was built from, and lookup_action_sha confirmed it is a real commit in pytorch/test-infra. Pinning the sub-actions to the same commit as the parent action keeps them matched to it. Each pin has a trailing comment saying which ref it replaces. I made no other changes.
 
