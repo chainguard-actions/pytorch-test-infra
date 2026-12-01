@@ -16,7 +16,7 @@ Action **pytorch--test-infra--.github--actions--setup-linux/v20261118-220128** w
 
 ### unpinned-uses (severity: high)
 
-The composite action step uses a branch ref instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Anyone who can push to the main branch of that repo can change the code this action runs. Pin it to a commit SHA, e.g. `pytorch/test-infra/.github/actions/setup-nvidia@<40-hex-sha> # main`.
+The composite step points to a branch, not a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Anyone who can push to that branch can change the code this action runs. Pin it to a commit SHA.
 
 Locations:
 
@@ -30,7 +30,7 @@ Locations:
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/setup-nvidia@main to bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c, the upstream commit this mirror version was built from. The lookup confirmed that commit exists.
+Pinned pytorch/test-infra/.github/actions/setup-nvidia@main to bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c (the upstream commit this setup-linux version was built from; checked with lookup_action_sha) and kept a '# main' comment.
 
 ### Iteration 2
 
@@ -38,5 +38,5 @@ Pinned pytorch/test-infra/.github/actions/setup-nvidia@main to bd1d492a2fc0fbc23
 
 **Notes:**
 
-In the 'Setup useful environment variables' step of action.yml, each value (RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR, RUNNER_DOCS_DIR) is now passed through printf '%s' | tr -d '\n\r' before it is written to $GITHUB_ENV. The directories are created exactly as before.
+In the 'Setup useful environment variables' step, RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR are now passed through printf '%s' | tr -d '\n\r' before being written to $GITHUB_ENV. The directories are still created exactly as before.
 

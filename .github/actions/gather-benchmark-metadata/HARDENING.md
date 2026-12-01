@@ -14,22 +14,22 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ## Findings Fixed
 
+### unpinned-uses (severity: high)
+
+action.yml has a composite step that uses a branch ref, not a full commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin it to a 40-character commit SHA.
+
+Locations:
+
+- `action.yml:38`
+
 ### script-injection (severity: high)
 
-Rule (a): an expression is placed directly inside the 'Gather the metadata' run: script. Offending lines: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The input value is pasted into the script before bash runs, so a crafted value can break out of the quotes and run commands. Fix: map it to an env var (e.g. VENV: ${{ inputs.venv }}) and use "$VENV" in the script.
+Rule (a), direct expression interpolation: the 'Gather the metadata' step puts `${{ inputs.venv }}` straight into the run script: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script before the shell parses it, so a crafted venv input can inject commands. Pass it through an env var (e.g. VENV: ${{ inputs.venv }}) and use "$VENV" in the script.
 
 Locations:
 
 - `action.yml:57`
 - `action.yml:58`
-
-### unpinned-uses (severity: high)
-
-A composite step uses a mutable branch ref instead of a full commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`.
-
-Locations:
-
-- `action.yml:38`
 
 ### static-inline-injection (severity: high)
 
@@ -51,9 +51,9 @@ Locations:
 
 ### Iteration 1
 
-**Fixes applied:** script-injection, static-inline-injection, unpinned-uses
+**Fixes applied:** unpinned-uses, script-injection, static-inline-injection
 
 **Notes:**
 
-I moved inputs.venv into the step's env: block as VENV. The script now uses "${VENV}" for both the empty check and the source line, so the input is no longer pasted into the script. I pinned pytorch/test-infra/.github/actions/get-workflow-job-id to commit bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c (# main). That is upstream_commit, the commit this action version was built from. I chose it over the current tip of main (4fb10c14e852de185afae6dc3584bb720ab1a074, from lookup_action_sha) so the sub-action matches the rest of this release. Nothing was run to test the changes.
+Pinned the nested get-workflow-job-id action to bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c. That is the upstream test-infra commit this version was built from, and the same repository as the outer action, so the pinned code matches the release. Before, it pointed at the moving main branch, which is now at 4fb10c1. The tag-name comment on the new line reads '# main'. Also moved inputs.venv into a VENV entry in the step's env: block and changed the script to use "${VENV}", so the value is never pasted into the bash script text. Nothing was run or tested after these edits.
 
