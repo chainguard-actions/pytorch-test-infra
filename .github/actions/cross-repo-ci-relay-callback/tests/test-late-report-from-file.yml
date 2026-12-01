@@ -1,0 +1,36 @@
+name: Test late report from file
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC/relay stand-in
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/start_mock_relay.sh"
+      - id: action
+        uses: .
+        with:
+          event-type: late-report
+          status: completed
+          conclusion: failure
+          triage-verdict-list: '@${{ github.workspace }}/tests/fixtures/late-reports.json'
+          callback-url: http://127.0.0.1:${{ env.RELAY_PORT }}/github/callback
+      - name: Assert reports read from file
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+          d = os.environ["RELAY_DIR"]
+          posts = sorted(p for p in os.listdir(d) if p.startswith("post-") and p.endswith(".json"))
+          print("posts:", posts)
+          if len(posts) != 1:
+              sys.exit("FAIL: expected exactly 1 POST")
+          p = json.load(open(os.path.join(d, posts[0])))
+          print(json.dumps(p, indent=2))
+          if p.get("event_type") != "late-report":
+              sys.exit("FAIL: event_type should be late-report")
+          ids = [r.get("delivery_id") for r in p.get("reports", [])]
+          if ids != ["file-delivery-1", "file-delivery-2", "file-delivery-3"]:
+              sys.exit(f"FAIL: unexpected delivery ids {ids}")
+          print("PASS")
+          EOF

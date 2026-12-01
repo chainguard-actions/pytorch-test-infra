@@ -1,0 +1,48 @@
+name: Test full history checkout (fetch-depth 0)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: main
+          path: full-target
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Assert full history and tags fetched
+        env:
+          COMMIT: ${{ steps.action.outputs.commit }}
+        run: |
+          cd "$GITHUB_WORKSPACE/full-target"
+          COUNT="$(git rev-list --count HEAD)"
+          echo "commit count: $COUNT"
+          if [ "$COUNT" -le 10 ]; then
+            echo "FAIL: expected full history (>10 commits)"
+            exit 1
+          fi
+          if [ "$(git rev-parse --is-shallow-repository)" != "false" ]; then
+            echo "FAIL: repository is shallow"
+            exit 1
+          fi
+          if ! git tag | grep -qx 'v4.0.0'; then
+            echo "FAIL: expected tag v4.0.0 to be fetched"
+            exit 1
+          fi
+          if [ "$COMMIT" != "$(git rev-parse HEAD)" ]; then
+            echo "FAIL: commit output mismatch"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert credentials not persisted
+        run: |
+          cd "$GITHUB_WORKSPACE/full-target"
+          if git config --local --get-regexp 'http\..*\.extraheader' >/dev/null 2>&1; then
+            echo "FAIL: extraheader persisted despite persist-credentials=false"
+            exit 1
+          fi
+          echo "PASS"

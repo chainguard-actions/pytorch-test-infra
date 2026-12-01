@@ -1,0 +1,66 @@
+name: Test nightly completed
+on:
+  workflow_dispatch:
+jobs:
+  nightly-job:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC/relay stand-in
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/start_mock_relay.sh"
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: success
+          delivery-id: 0e797b5a6acf0e797b5a6acf0e797b5a6acf0e79
+          event-type: nightly
+          job-name: build-cpu
+          test-results: '{"passed": 10, "failed": 2, "skipped": 1}'
+          failed-tests-detail: '[{"name":"test_foo","classname":"TestBar","message":"AssertionError"}]'
+          triage-verdict: '{"schema_version": 1, "category": "upstream", "confidence": "high", "summary": "aten::foo changed"}'
+          artifact-url: https://example.com/artifacts/123
+          callback-url: http://127.0.0.1:${{ env.RELAY_PORT }}/github/callback/
+      - name: Assert payload sent to relay
+        run: |
+          cat /tmp/relay-mock.log || true
+          ls -la "$RELAY_DIR"
+          python3 - <<'EOF'
+          import json, os, sys
+          d = os.environ["RELAY_DIR"]
+          posts = sorted(p for p in os.listdir(d) if p.startswith("post-") and p.endswith(".json"))
+          print("posts:", posts)
+          if len(posts) != 1:
+              sys.exit("FAIL: expected exactly 1 POST")
+          p = json.load(open(os.path.join(d, posts[0])))
+          print(json.dumps(p, indent=2))
+          auth = open(os.path.join(d, "post-1.auth")).read()
+          path = open(os.path.join(d, "post-1.path")).read()
+          print("auth:", auth, "path:", path)
+          errs = []
+          def check(cond, msg):
+              if not cond: errs.append(msg)
+          check(auth == "Bearer fake-oidc-jwt", "auth header should carry minted OIDC token")
+          check(path == "/github/callback", f"trailing slash should be stripped, got {path!r}")
+          check(p.get("event_type") == "nightly", "event_type")
+          check(p.get("delivery_id") == "0e797b5a6acf0e797b5a6acf0e797b5a6acf0e79", "delivery_id")
+          check(p.get("payload", {}).get("head_sha") == "0e797b5a6acf0e797b5a6acf0e797b5a6acf0e79", "head_sha")
+          check(p.get("payload", {}).get("repository", {}).get("full_name") == "pytorch/pytorch", "repository")
+          w = p.get("workflow", {})
+          check(w.get("schema_version") == "1", "schema_version")
+          check(w.get("status") == "completed", "status")
+          check(w.get("conclusion") == "success", "conclusion")
+          check(w.get("job_name") == "build-cpu", "job_name")
+          check(w.get("name") == "Test nightly completed", f"workflow name {w.get('name')!r}")
+          check("/actions/runs/" in (w.get("url") or ""), "workflow url")
+          check(bool(w.get("started_at")), "started_at set for self-report")
+          check(bool(w.get("completed_at")), "completed_at set")
+          check(bool(w.get("check_run_id")), "check_run_id")
+          check(w.get("test_results") == {"passed": 10, "failed": 2, "skipped": 1}, "test_results")
+          check(w.get("failed_tests_detail") == [{"name":"test_foo","classname":"TestBar","message":"AssertionError"}], "failed_tests_detail")
+          check(w.get("triage_verdict", {}).get("category") == "upstream", "triage_verdict")
+          check(w.get("artifact_url") == "https://example.com/artifacts/123", "artifact_url")
+          if errs:
+              sys.exit("FAIL: " + "; ".join(errs))
+          print("PASS")
+          EOF

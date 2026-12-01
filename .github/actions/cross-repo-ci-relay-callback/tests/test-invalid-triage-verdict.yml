@@ -1,0 +1,40 @@
+name: Test invalid triage verdict ignored
+on:
+  workflow_dispatch:
+jobs:
+  default-name-job:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC/relay stand-in
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/start_mock_relay.sh"
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: cancelled
+          delivery-id: cafebabe
+          event-type: periodic
+          triage-verdict: '["not", "an", "object"]'
+          callback-url: http://127.0.0.1:${{ env.RELAY_PORT }}/github/callback
+      - name: Assert verdict dropped and default job name used
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+          d = os.environ["RELAY_DIR"]
+          p = json.load(open(os.path.join(d, "post-1.json")))
+          print(json.dumps(p, indent=2))
+          w = p.get("workflow", {})
+          if "triage_verdict" in w:
+              sys.exit("FAIL: invalid triage verdict should have been dropped")
+          if w.get("conclusion") != "cancelled":
+              sys.exit("FAIL: conclusion should be cancelled")
+          if w.get("job_name") != "default-name-job":
+              sys.exit(f"FAIL: job_name should default to github.job, got {w.get('job_name')!r}")
+          if p.get("event_type") != "periodic":
+              sys.exit("FAIL: event_type should be periodic")
+          for k in ("test_results", "failed_tests_detail", "artifact_url"):
+              if k in w:
+                  sys.exit(f"FAIL: unset optional field {k} should be absent")
+          print("PASS")
+          EOF

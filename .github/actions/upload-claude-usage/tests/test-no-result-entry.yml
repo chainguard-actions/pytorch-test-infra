@@ -1,0 +1,53 @@
+name: Test metrics file without result entry skips upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/aws" <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-args.txt
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f /tmp/aws-args.txt
+      - name: Create metrics files without result entries
+        run: |
+          echo '[{"type": "system"}, {"type": "assistant"}]' > "$RUNNER_TEMP/noresult.json"
+          echo '{"type": "result", "duration_ms": 5}' > "$RUNNER_TEMP/notarray.json"
+      - id: noresult
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/noresult.json
+      - name: Assert no upload for array without result
+        run: |
+          if [ -f /tmp/aws-args.txt ]; then
+            echo "FAIL: aws should not have been called"
+            exit 1
+          fi
+          echo "PASS"
+      - id: notarray
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/notarray.json
+      - name: Assert no upload for non-array file
+        env:
+          O1: ${{ steps.noresult.outcome }}
+          O2: ${{ steps.notarray.outcome }}
+        run: |
+          echo "outcomes: $O1 $O2"
+          if [ "$O1" != "success" ] || [ "$O2" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          if [ -f /tmp/aws-args.txt ]; then
+            echo "FAIL: aws should not have been called"
+            exit 1
+          fi
+          echo "PASS"

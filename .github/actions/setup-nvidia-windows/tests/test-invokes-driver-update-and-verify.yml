@@ -1,0 +1,59 @@
+name: Test action invokes driver update script and nvidia-smi
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake cmd shell that records the scripts it is asked to run
+        run: |
+          mkdir -p /tmp/fakebin
+          : > /tmp/cmd-log.txt
+          cat > /tmp/fakebin/cmd <<'EOF'
+          #!/bin/sh
+          # Fake Windows cmd.exe: record invocation args and the content of any
+          # script file referenced, then succeed.
+          echo "ARGS: $*" >> /tmp/cmd-log.txt
+          for arg in "$@"; do
+            p=$(printf '%s' "$arg" | sed -e 's/^CALL //I' -e 's/"//g')
+            if [ -f "$p" ]; then
+              echo "--- SCRIPT $p ---" >> /tmp/cmd-log.txt
+              cat "$p" >> /tmp/cmd-log.txt
+              echo "" >> /tmp/cmd-log.txt
+            fi
+          done
+          # Fallback: extract any quoted path from the joined args
+          for p in $(printf '%s' "$*" | grep -oE '/[^" ]+'); do
+            if [ -f "$p" ]; then
+              echo "--- SCRIPT $p ---" >> /tmp/cmd-log.txt
+              cat "$p" >> /tmp/cmd-log.txt
+              echo "" >> /tmp/cmd-log.txt
+            fi
+          done
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/cmd
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert driver update script and nvidia-smi were invoked
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "=== cmd log ==="
+          cat /tmp/cmd-log.txt
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected action to succeed with fake cmd"
+            exit 1
+          fi
+          if ! grep -q 'scripts\\driver_update.bat' /tmp/cmd-log.txt; then
+            echo "FAIL: driver_update.bat was not invoked"
+            exit 1
+          fi
+          if ! grep -q 'nvidia-smi' /tmp/cmd-log.txt; then
+            echo "FAIL: nvidia-smi was not invoked"
+            exit 1
+          fi
+          echo "PASS"

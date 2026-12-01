@@ -1,0 +1,38 @@
+name: Test unreachable minimum space requirement
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          minimum-available-space-in-gb: 1000000
+      - name: Assert outcome matches the action's disk-space check
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+          MIN_KB=$((1000000 * 1024 * 1024))
+          EXPECT=success
+          while read -r LINE; do
+            AVAIL=$(echo $LINE | cut -f1 -d' ')
+            MOUNT=$(echo $LINE | cut -f2 -d' ')
+            if [ "$MOUNT" = "/" ] && [ "$AVAIL" -lt "$MIN_KB" ] 2>/dev/null; then
+              EXPECT=failure
+            fi
+          done < <(df -k | tr -s ' ' | cut -d' ' -f 4,9)
+          echo "expected (per the action's df parsing): $EXPECT"
+          if [ "$OUTCOME" != "$EXPECT" ]; then
+            echo "FAIL: expected outcome '$EXPECT' but got '$OUTCOME'"
+            exit 1
+          fi
+          echo "PASS"

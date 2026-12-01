@@ -1,0 +1,70 @@
+name: Test nightly commit is created and pushed
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Set up a local bare remote and redirect github URL to it
+        run: |
+          set -euo pipefail
+          REMOTE=/tmp/nightly-remote
+          rm -rf "$REMOTE" "$REMOTE.git" /tmp/seed
+          git init --bare "$REMOTE"
+          ln -s "$REMOTE" "$REMOTE.git"
+          git init /tmp/seed
+          cd /tmp/seed
+          git config user.email "seed@example.com"
+          git config user.name "Seed"
+          git checkout -b nightly
+          echo "old nightly" > file.txt
+          git add file.txt
+          git commit -m "old nightly"
+          git checkout --orphan main
+          git rm -rf . >/dev/null
+          echo "main content" > main.txt
+          git add main.txt
+          git commit -m "main commit"
+          git push "$REMOTE" main nightly
+          echo "OLD_NIGHTLY=$(git -C "$REMOTE" rev-parse refs/heads/nightly)" >> "$GITHUB_ENV"
+          echo "MAIN_SHA=$(git -C "$REMOTE" rev-parse refs/heads/main)" >> "$GITHUB_ENV"
+          echo "MAIN_TREE=$(git -C "$REMOTE" rev-parse 'refs/heads/main^{tree}')" >> "$GITHUB_ENV"
+          # Redirect the GitHub URL used by actions/checkout (and later fetch/push) to the local bare repo
+          git config --global url."file://$REMOTE".insteadOf "https://github.com/test-owner/nightly-test"
+
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+          repository: test-owner/nightly-test
+          ref: main
+          path: nightly-checkout
+
+      - name: Assert checkout happened into path
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/nightly-checkout/main.txt" ]; then
+            echo "FAIL: main.txt not found in checkout path"
+            exit 1
+          fi
+          echo "PASS"
+
+      - name: Assert nightly branch was updated correctly
+        run: |
+          set -euo pipefail
+          REMOTE=/tmp/nightly-remote
+          NEW=$(git -C "$REMOTE" rev-parse refs/heads/nightly)
+          PARENT=$(git -C "$REMOTE" rev-parse "$NEW^")
+          TREE=$(git -C "$REMOTE" rev-parse "$NEW^{tree}")
+          MSG=$(git -C "$REMOTE" log -1 --format=%s "$NEW")
+          AUTHOR=$(git -C "$REMOTE" log -1 --format=%an "$NEW")
+          echo "new nightly: $NEW parent: $PARENT tree: $TREE"
+          echo "message: $MSG author: $AUTHOR"
+          if [ "$NEW" = "$OLD_NIGHTLY" ]; then echo "FAIL: nightly not updated"; exit 1; fi
+          if [ "$PARENT" != "$OLD_NIGHTLY" ]; then echo "FAIL: parent should be old nightly"; exit 1; fi
+          if [ "$TREE" != "$MAIN_TREE" ]; then echo "FAIL: tree should match main"; exit 1; fi
+          EXPECTED="$(date +"%Y-%m-%d") nightly release (${MAIN_SHA})"
+          if [ "$MSG" != "$EXPECTED" ]; then echo "FAIL: expected message '$EXPECTED'"; exit 1; fi
+          if [ "$AUTHOR" != "pytorchbot" ]; then echo "FAIL: expected author pytorchbot"; exit 1; fi
+          echo "PASS"

@@ -1,0 +1,11 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "torchci-fixture"
+version = "0.0.1"
+requires-python = ">=3.8"
+
+[tool.setuptools]
+packages = ["torchci_fixture"]

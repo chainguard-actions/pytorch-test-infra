@@ -1,0 +1,45 @@
+name: Test command mode
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker CLI
+        run: |
+          set -euo pipefail
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          STATE="$RUNNER_TEMP/fake-docker-state"
+          rm -rf "$FAKEBIN" "$STATE"
+          mkdir -p "$FAKEBIN" "$STATE"
+          cat > "$FAKEBIN/docker" <<'EOF'
+          #!/usr/bin/env bash
+          echo "$*" >> "${FAKE_DOCKER_STATE:?}/calls.log"
+          exit 0
+          EOF
+          chmod +x "$FAKEBIN/docker"
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+          echo "FAKE_DOCKER_STATE=$STATE" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          command: echo "command-ran" > "$FAKE_DOCKER_STATE/marker" && docker buildx build --tag custom:1 --push .
+          tags: ignored/image:1
+          build-args: SHOULD_NOT=appear
+      - name: Assert command executed and image output empty
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+        run: |
+          STATE="$FAKE_DOCKER_STATE"
+          echo "image: '$IMAGE'"; cat "$STATE/calls.log"
+          fail=0
+          [ -z "$IMAGE" ] || { echo "FAIL: image output should be empty in command mode"; fail=1; }
+          [ "$(cat "$STATE/marker" 2>/dev/null)" = "command-ran" ] || { echo "FAIL: command did not run"; fail=1; }
+          grep -q "buildx create --name remote-buildkit --driver remote" "$STATE/calls.log" || { echo "FAIL: builder not registered"; fail=1; }
+          grep -Fxq "buildx build --tag custom:1 --push ." "$STATE/calls.log" || { echo "FAIL: command's docker call missing"; fail=1; }
+          if grep -q "ignored/image" "$STATE/calls.log" || grep -q "SHOULD_NOT" "$STATE/calls.log"; then
+            echo "FAIL: buildx inputs should be ignored in command mode"; fail=1
+          fi
+          [ "$fail" = 0 ] || exit 1
+          echo "PASS"

@@ -1,0 +1,35 @@
+name: Test export matrix variables (non-linux, quoted)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide test-infra/ script path
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          if [ -f .github/scripts/export_matrix_variables.py ]; then
+            [ -e test-infra ] || ln -s . test-infra
+          else
+            mkdir -p test-infra/.github/scripts
+            cp tests/fixtures/export_matrix_variables.py test-infra/.github/scripts/export_matrix_variables.py
+          fi
+          rm -f "$RUNNER_TEMP/github_env_${GITHUB_RUN_ID}" "$RUNNER_TEMP/matrix_to_export.json"
+      - id: action
+        uses: .
+        with:
+          binary-matrix: '{"python_version":"3.11","desired_cuda":"cpu"}'
+          target-os: macos
+      - name: Assert env file content is quoted
+        run: |
+          F="$RUNNER_TEMP/github_env_${GITHUB_RUN_ID}"
+          if [ ! -f "$F" ]; then
+            echo "FAIL: $F not written"; exit 1
+          fi
+          echo "--- env file ---"; cat "$F"
+          grep -qi 'python_version' "$F" || { echo "FAIL: python_version missing"; exit 1; }
+          grep -q '"3.11"' "$F" || { echo "FAIL: expected quoted value \"3.11\""; exit 1; }
+          grep -qi 'desired_cuda' "$F" || { echo "FAIL: desired_cuda missing"; exit 1; }
+          grep -q '"cpu"' "$F" || { echo "FAIL: expected quoted value \"cpu\""; exit 1; }
+          echo "PASS"

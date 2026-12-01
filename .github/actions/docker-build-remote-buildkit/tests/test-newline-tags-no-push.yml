@@ -1,0 +1,57 @@
+name: Test newline-separated tags with push=false
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker CLI
+        run: |
+          set -euo pipefail
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          STATE="$RUNNER_TEMP/fake-docker-state"
+          rm -rf "$FAKEBIN" "$STATE"
+          mkdir -p "$FAKEBIN" "$STATE"
+          cat > "$FAKEBIN/docker" <<'EOF'
+          #!/usr/bin/env bash
+          state="${FAKE_DOCKER_STATE:?}"
+          echo "$*" >> "$state/calls.log"
+          if [ "${1:-}" = buildx ] && [ "${2:-}" = build ]; then
+            n=$(cat "$state/count" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$state/count"
+            printf '%s\n' "$@" > "$state/build-args.txt"
+            echo "#1 [internal] load build definition from Dockerfile"
+            exit 0
+          fi
+          exit 0
+          EOF
+          chmod +x "$FAKEBIN/docker"
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+          echo "FAKE_DOCKER_STATE=$STATE" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          tags: |
+            ghcr.io/example/first:1
+
+            ghcr.io/example/second:2
+          push: 'false'
+      - name: Assert first tag output, no --push, default context
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+        run: |
+          STATE="$FAKE_DOCKER_STATE"
+          A="$STATE/build-args.txt"
+          echo "image: $IMAGE"; cat "$A"
+          fail=0
+          [ "$IMAGE" = "ghcr.io/example/first:1" ] || { echo "FAIL: wrong image output"; fail=1; }
+          grep -Fxq ghcr.io/example/first:1 "$A" || { echo "FAIL: first tag missing"; fail=1; }
+          grep -Fxq ghcr.io/example/second:2 "$A" || { echo "FAIL: second tag missing"; fail=1; }
+          [ "$(grep -c -Fx -- --tag "$A")" = "2" ] || { echo "FAIL: expected 2 --tag args (blank lines skipped)"; fail=1; }
+          if grep -Fxq -- --push "$A"; then echo "FAIL: --push should not be passed"; fail=1; fi
+          for opt in --file --target --build-arg --label --cache-from --cache-to; do
+            if grep -Fxq -- "$opt" "$A"; then echo "FAIL: unexpected $opt"; fail=1; fi
+          done
+          [ "$(tail -n1 "$A")" = "." ] || { echo "FAIL: default context should be '.'"; fail=1; }
+          [ "$fail" = 0 ] || exit 1
+          echo "PASS"

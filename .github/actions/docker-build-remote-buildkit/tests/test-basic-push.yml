@@ -1,0 +1,83 @@
+name: Test basic build and push with all buildx inputs
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker CLI
+        run: |
+          set -euo pipefail
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          STATE="$RUNNER_TEMP/fake-docker-state"
+          rm -rf "$FAKEBIN" "$STATE"
+          mkdir -p "$FAKEBIN" "$STATE"
+          cat > "$FAKEBIN/docker" <<'EOF'
+          #!/usr/bin/env bash
+          state="${FAKE_DOCKER_STATE:?}"
+          echo "$*" >> "$state/calls.log"
+          if [ "${1:-}" = buildx ] && [ "${2:-}" = build ]; then
+            n=$(cat "$state/count" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$state/count"
+            printf '%s\n' "$@" > "$state/build-args.txt"
+            case "${FAKE_DOCKER_MODE:-success}" in
+              success) echo "#1 [internal] load build definition from Dockerfile"; exit 0 ;;
+              flaky)
+                if [ "$n" -le "${FAKE_DOCKER_FAILS:-2}" ]; then
+                  echo "ERROR: failed to dial gRPC: connection refused" >&2; exit 1
+                fi
+                echo "#1 [internal] load build definition from Dockerfile"; exit 0 ;;
+              conn-fail) echo "ERROR: failed to dial gRPC: connection refused" >&2; exit 1 ;;
+              build-error)
+                echo "#1 [internal] load build definition from Dockerfile"
+                echo "#5 [2/3] RUN false"
+                echo "ERROR: process did not complete successfully: exit code: 1" >&2
+                exit 1 ;;
+            esac
+          fi
+          exit 0
+          EOF
+          chmod +x "$FAKEBIN/docker"
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+          echo "FAKE_DOCKER_STATE=$STATE" >> "$GITHUB_ENV"
+          echo "FAKE_DOCKER_MODE=success" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/example/img:abc123, ghcr.io/example/img:latest
+          context: ./ctx
+          file: ./ctx/Dockerfile.custom
+          target: runtime
+          build-args: |
+            FOO=bar
+            BAZ=qux
+          labels: |
+            org.opencontainers.image.source=https://example.com
+          cache-from: type=registry,ref=ghcr.io/example/img:cache
+          cache-to: type=inline
+          connect-delay: '0'
+      - name: Assert image output and buildx args
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+        run: |
+          set -u
+          STATE="$FAKE_DOCKER_STATE"
+          echo "image: $IMAGE"
+          echo "--- calls ---"; cat "$STATE/calls.log"
+          echo "--- build args ---"; cat "$STATE/build-args.txt"
+          fail=0
+          [ "$IMAGE" = "ghcr.io/example/img:abc123" ] || { echo "FAIL: wrong image output"; fail=1; }
+          grep -q "buildx create --name remote-buildkit --driver remote --use tcp://buildkitd-" "$STATE/calls.log" || { echo "FAIL: remote builder not created"; fail=1; }
+          [ "$(cat "$STATE/count")" = "1" ] || { echo "FAIL: expected exactly one build"; fail=1; }
+          A="$STATE/build-args.txt"
+          for want in ghcr.io/example/img:abc123 ghcr.io/example/img:latest ./ctx/Dockerfile.custom runtime FOO=bar BAZ=qux \
+              org.opencontainers.image.source=https://example.com type=registry,ref=ghcr.io/example/img:cache type=inline \
+              --push --tag --file --target --build-arg --label --cache-from --cache-to --platform; do
+            grep -Fxq -- "$want" "$A" || { echo "FAIL: missing arg '$want'"; fail=1; }
+          done
+          [ "$(tail -n1 "$A")" = "./ctx" ] || { echo "FAIL: context should be last arg"; fail=1; }
+          case "$(uname -m)" in aarch64|arm64) plat=linux/arm64 ;; *) plat=linux/amd64 ;; esac
+          grep -Fxq "$plat" "$A" || { echo "FAIL: expected platform $plat"; fail=1; }
+          [ "$(grep -c -Fx -- --tag "$A")" = "2" ] || { echo "FAIL: expected 2 --tag args"; fail=1; }
+          [ "$fail" = 0 ] || exit 1
+          echo "PASS"

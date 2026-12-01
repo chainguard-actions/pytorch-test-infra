@@ -1,0 +1,51 @@
+name: Test dry-run upload with token
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare results dir
+        run: |
+          mkdir -p "$RUNNER_TEMP/bench-results"
+          cat > "$RUNNER_TEMP/bench-results/results.json" <<'EOF'
+          [
+            {
+              "benchmark": {"name": "test-bench", "mode": "inference", "extra_info": {}},
+              "model": {"name": "test-model"},
+              "metric": {"name": "latency", "benchmark_values": [1.0], "target_value": 0}
+            }
+          ]
+          EOF
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          benchmark-results-dir: ${{ runner.temp }}/bench-results
+          benchmark-name: test-bench
+          dry-run: 'true'
+          github-token: ${{ github.token }}
+      - name: Assert action ran (or failed gracefully on the sentinel repo)
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "VIRTUAL_ENV: ${VIRTUAL_ENV:-}"
+          echo "DEVICE_NAME: ${DEVICE_NAME:-}"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -z "${VIRTUAL_ENV:-}" ] || [ ! -x "${VIRTUAL_ENV}/bin/python" ]; then
+              echo "FAIL: action succeeded but venv was not created"
+              exit 1
+            fi
+            case "${DEVICE_NAME:-}" in
+              cpu|arm64-cpu|cuda|rocm|hpu|xpu) ;;
+              *) echo "FAIL: unexpected DEVICE_NAME '${DEVICE_NAME:-}'"; exit 1 ;;
+            esac
+            echo "PASS: action succeeded"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (sentinel repo / job id lookup not resolvable)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

@@ -1,0 +1,26 @@
+name: Test push input with missing build dir (skip path)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          docker-image-name: pytorch-linux-jammy-push
+          docker-build-dir: does/not/exist
+          repo-name: myrepo
+          push: "true"
+          force-push: "true"
+      - name: Assert image name returned as-is and no push attempted
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "pytorch-linux-jammy-push" ]; then
+            echo "FAIL: expected 'pytorch-linux-jammy-push'"
+            exit 1
+          fi
+          echo "PASS"

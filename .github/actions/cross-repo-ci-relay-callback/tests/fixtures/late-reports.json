@@ -1,0 +1,21 @@
+[
+  {
+    "delivery_id": "file-delivery-1",
+    "workflow_name": "downstream-ci",
+    "job_name": "build-npu",
+    "check_run_id": 111,
+    "triage_verdict": {"schema_version": 1, "category": "backend", "confidence": "medium", "summary": "backend bug"}
+  },
+  {
+    "delivery_id": "file-delivery-2",
+    "workflow_name": "downstream-ci",
+    "job_name": "test-npu",
+    "triage_verdict": {"schema_version": 1, "category": "flake", "confidence": "low", "summary": "flaky"}
+  },
+  {
+    "delivery_id": "file-delivery-3",
+    "workflow_name": "downstream-ci",
+    "job_name": "lint",
+    "triage_verdict": {"schema_version": 1, "category": "infra", "confidence": "high", "summary": "runner died"}
+  }
+]

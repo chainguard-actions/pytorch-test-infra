@@ -1,0 +1,36 @@
+name: Test editable install points at tools/torchci
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide tools/torchci (fixture) if not present
+        run: |
+          if [ -f tools/torchci/requirements.txt ]; then
+            echo "USING_FIXTURE=false" >> "$GITHUB_ENV"
+          else
+            mkdir -p tools
+            cp -r tests/fixtures/torchci tools/torchci
+            echo "USING_FIXTURE=true" >> "$GITHUB_ENV"
+          fi
+      - id: action
+        uses: .
+      - name: Assert package is installed in editable mode from the workspace
+        run: |
+          if [ "$USING_FIXTURE" != "true" ]; then
+            echo "Real tools/torchci present; checking pip succeeded only"
+            python -m pip list
+            echo "PASS"
+            exit 0
+          fi
+          # Run from a different directory so the import can't come from cwd
+          cd /tmp
+          LOC="$(python -c 'import torchci_fixture, os; print(os.path.realpath(torchci_fixture.__file__))')"
+          echo "module location: $LOC"
+          EXPECTED="$(realpath "$GITHUB_WORKSPACE/tools/torchci")"
+          case "$LOC" in
+            "$EXPECTED"/*) echo "PASS: editable install resolves to $EXPECTED" ;;
+            *) echo "FAIL: expected module under $EXPECTED"; exit 1 ;;
+          esac

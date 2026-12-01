@@ -1,0 +1,67 @@
+name: Test setup-windows with a CUDA version
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake Windows tooling (powershell, cygpath) and fast-failing EC2 curl
+        run: |
+          set -eu
+          FAKEBIN=/tmp/fakebin
+          mkdir -p "$FAKEBIN"
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+          cat > "$FAKEBIN/powershell" <<'EOF'
+          #!/bin/sh
+          echo "powershell $*" >> /tmp/powershell-calls.log
+          exit 0
+          EOF
+          cat > "$FAKEBIN/cygpath" <<'EOF'
+          #!/bin/sh
+          for last in "$@"; do :; done
+          echo "$last"
+          EOF
+          cat > "$FAKEBIN/curl" <<EOF
+          #!/bin/sh
+          case "\$*" in
+            *169.254.169.254*) exit 22 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+          chmod +x "$FAKEBIN"/*
+          rm -f /tmp/powershell-calls.log
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: "12.4"
+      - name: Assert step succeeded and env dirs exported
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "RUNNER_ARTIFACT_DIR: ${RUNNER_ARTIFACT_DIR:-}"
+          echo "RUNNER_TEST_RESULTS_DIR: ${RUNNER_TEST_RESULTS_DIR:-}"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: action did not succeed"
+            exit 1
+          fi
+          if [ "${RUNNER_ARTIFACT_DIR:-}" != "${RUNNER_TEMP}/artifacts" ] || [ ! -d "${RUNNER_ARTIFACT_DIR}" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR wrong or missing"
+            exit 1
+          fi
+          if [ "${RUNNER_TEST_RESULTS_DIR:-}" != "${RUNNER_TEMP}/test-results" ] || [ ! -d "${RUNNER_TEST_RESULTS_DIR}" ]; then
+            echo "FAIL: RUNNER_TEST_RESULTS_DIR wrong or missing"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert git longpaths enabled
+        run: |
+          got="$(git config --global --get core.longpaths || true)"
+          echo "core.longpaths: $got"
+          if [ "$got" != "true" ]; then
+            echo "FAIL"
+            exit 1
+          fi
+          echo "PASS"

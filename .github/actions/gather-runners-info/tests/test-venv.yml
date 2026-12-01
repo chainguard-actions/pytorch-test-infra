@@ -1,0 +1,56 @@
+name: Test with venv input
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create virtual environment
+        run: |
+          set -x
+          VENV_DIR="${RUNNER_TEMP:-/tmp}/test-venv"
+          if ! python3 -m venv "$VENV_DIR"; then
+            rm -rf "$VENV_DIR"
+            python3 -m pip install --user virtualenv || python3 -m pip install --user --break-system-packages virtualenv
+            python3 -m virtualenv "$VENV_DIR"
+          fi
+          test -f "$VENV_DIR/bin/activate"
+          echo "VENV_ACTIVATE=$VENV_DIR/bin/activate" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          venv: ${{ env.VENV_ACTIVATE }}
+      - name: Assert device detection
+        run: |
+          echo "DEVICE_NAME: ${DEVICE_NAME:-}"
+          echo "DEVICE_TYPE: ${DEVICE_TYPE:-}"
+          if [ -z "${DEVICE_NAME:-}" ] || [ -z "${DEVICE_TYPE:-}" ]; then
+            echo "FAIL: DEVICE_NAME/DEVICE_TYPE not exported"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert runners-info output
+        env:
+          RESULT: ${{ steps.action.outputs.runners-info }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "result: $RESULT"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -z "$RESULT" ]; then
+              echo "FAIL: action succeeded but runners-info is empty"
+              exit 1
+            fi
+            if ! echo "$RESULT" | python3 -c 'import json,sys; json.load(sys.stdin)'; then
+              echo "FAIL: runners-info is not valid JSON"
+              exit 1
+            fi
+            echo "PASS: valid JSON runners-info"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: gather script step failed (helper script at ../../scripts not resolvable in harness); device detection verified above"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

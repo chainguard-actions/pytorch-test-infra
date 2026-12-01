@@ -1,0 +1,54 @@
+name: Test patch version is truncated to major.minor (simulated macOS)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up fake macOS platform, brew and python
+        run: |
+          set -e
+          rm -rf /tmp/fakebin /tmp/fakebrew /tmp/fake-brew.log /tmp/fake-python.log
+          mkdir -p /tmp/fakebin /tmp/fakebrew/bin
+          cat > /tmp/fake-darwin.js <<'EOF'
+          Object.defineProperty(process, 'platform', { value: 'darwin' });
+          EOF
+          cat > /tmp/fakebin/brew <<'EOF'
+          #!/bin/sh
+          echo "brew $*" >> /tmp/fake-brew.log
+          if [ "$1" = "--prefix" ]; then echo /tmp/fakebrew; fi
+          exit 0
+          EOF
+          cat > /tmp/fake-python <<'EOF'
+          #!/bin/sh
+          echo "python $*" >> /tmp/fake-python.log
+          if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+            mkdir -p "$3/bin"
+            cp /tmp/fake-python "$3/bin/python"
+            chmod +x "$3/bin/python"
+          fi
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/brew /tmp/fake-python
+          # Only provide python3.11 so a non-truncated version would fail
+          cp /tmp/fake-python /tmp/fakebrew/bin/python3.11
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        env:
+          NODE_OPTIONS: --require /tmp/fake-darwin.js
+        with:
+          python-version: "3.11.4"
+      - name: Assert version truncated
+        run: |
+          echo "VENV_PATH: $VENV_PATH"
+          echo "--- brew log"; cat /tmp/fake-brew.log || true
+          if [ -z "$VENV_PATH" ]; then echo "FAIL: VENV_PATH not set"; exit 1; fi
+          if ! basename "$VENV_PATH" | grep -qE '^venv-3\.11-[0-9]+$'; then
+            echo "FAIL: venv name should use 3.11"; exit 1
+          fi
+          grep -qx "brew install python@3.11" /tmp/fake-brew.log || { echo "FAIL: expected brew install python@3.11"; exit 1; }
+          if grep -q "python@3.11.4" /tmp/fake-brew.log; then echo "FAIL: patch version not truncated"; exit 1; fi
+          [ -x "$VENV_PATH/bin/python" ] || { echo "FAIL: venv python missing"; exit 1; }
+          echo "PASS"

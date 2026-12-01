@@ -1,0 +1,51 @@
+name: Test pip requirements file is installed (simulated macOS)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up fake macOS platform, brew and python
+        run: |
+          set -e
+          rm -rf /tmp/fakebin /tmp/fakebrew /tmp/fake-brew.log /tmp/fake-python.log
+          mkdir -p /tmp/fakebin /tmp/fakebrew/bin
+          cat > /tmp/fake-darwin.js <<'EOF'
+          Object.defineProperty(process, 'platform', { value: 'darwin' });
+          EOF
+          cat > /tmp/fakebin/brew <<'EOF'
+          #!/bin/sh
+          echo "brew $*" >> /tmp/fake-brew.log
+          if [ "$1" = "--prefix" ]; then echo /tmp/fakebrew; fi
+          exit 0
+          EOF
+          cat > /tmp/fake-python <<'EOF'
+          #!/bin/sh
+          echo "python $*" >> /tmp/fake-python.log
+          if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+            mkdir -p "$3/bin"
+            cp /tmp/fake-python "$3/bin/python"
+            chmod +x "$3/bin/python"
+          fi
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/brew /tmp/fake-python
+          cp /tmp/fake-python /tmp/fakebrew/bin/python3.12
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        env:
+          NODE_OPTIONS: --require /tmp/fake-darwin.js
+        with:
+          python-version: "3.12"
+          pip-requirements-file: tests/fixtures/requirements.txt
+      - name: Assert requirements installed into venv
+        run: |
+          echo "VENV_PATH: $VENV_PATH"
+          echo "--- python log"; cat /tmp/fake-python.log || true
+          if [ -z "$VENV_PATH" ]; then echo "FAIL: VENV_PATH not set"; exit 1; fi
+          grep -q "python -m venv $VENV_PATH" /tmp/fake-python.log || { echo "FAIL: venv not created"; exit 1; }
+          grep -qx "python -m pip install -r tests/fixtures/requirements.txt" /tmp/fake-python.log || {
+            echo "FAIL: pip install -r not invoked with requirements file"; exit 1; }
+          echo "PASS"

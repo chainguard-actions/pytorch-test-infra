@@ -1,0 +1,65 @@
+name: Test basic teardown (shimmed powershell)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install powershell shim that records invoked scripts
+        run: |
+          SHIM_DIR="$RUNNER_TEMP/ps-shim"
+          mkdir -p "$SHIM_DIR"
+          LOG="$RUNNER_TEMP/ps-invocations.log"
+          : > "$LOG"
+          {
+            echo '#!/bin/bash'
+            echo "LOG=\"$LOG\""
+            cat <<'EOF'
+          # Record the script act asks powershell to run, then succeed.
+          printf '\n=== INVOCATION: %s ===\n' "$*" >> "$LOG"
+          for arg in "$@"; do
+            if [ -f "$arg" ]; then cat "$arg" >> "$LOG"; echo >> "$LOG"; continue; fi
+            for tok in $arg; do
+              if [ -f "$tok" ]; then cat "$tok" >> "$LOG"; echo >> "$LOG"; fi
+            done
+          done
+          exit 0
+          EOF
+          } > "$SHIM_DIR/powershell"
+          chmod +x "$SHIM_DIR/powershell"
+          cp "$SHIM_DIR/powershell" "$SHIM_DIR/pwsh"
+          echo "$SHIM_DIR" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert both teardown scripts ran
+        run: |
+          LOG="$RUNNER_TEMP/ps-invocations.log"
+          cat "$LOG"
+          count=$(grep -o '=== INVOCATION' "$LOG" | wc -l | tr -d ' ')
+          echo "invocations: $count"
+          if [ "$count" -lt 2 ]; then
+            echo "FAIL: expected at least 2 powershell invocations"
+            exit 1
+          fi
+          for s in "Get-SSH-Users" "Holding runner until all ssh sessions have logged out" "Get-SSH-Sessions" "Stop-Process"; do
+            if ! grep -q "$s" "$LOG"; then
+              echo "FAIL: '$s' not found in executed scripts"
+              exit 1
+            fi
+          done
+          # Drain step must run before kill step
+          l1=$(grep -n 'Get-SSH-Users' "$LOG" | head -1 | cut -d: -f1)
+          l2=$(grep -n 'Get-SSH-Sessions' "$LOG" | head -1 | cut -d: -f1)
+          if [ "$l1" -ge "$l2" ]; then
+            echo "FAIL: steps ran in unexpected order"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert action outcome
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          [ "$OUTCOME" = "success" ] || { echo "FAIL"; exit 1; }
+          echo "PASS"

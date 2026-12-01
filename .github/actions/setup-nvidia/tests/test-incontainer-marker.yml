@@ -1,0 +1,30 @@
+name: Test in-container marker detection
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create /.incontainer marker
+        run: |
+          SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo"
+          $SUDO rm -f /.inarc
+          $SUDO touch /.incontainer
+      - id: action
+        uses: .
+      - name: Assert in-container-runner is true
+        env:
+          INC: ${{ steps.action.outputs.in-container-runner }}
+          HAS: ${{ steps.action.outputs.has-nvidia }}
+        run: |
+          echo "in-container-runner: $INC"
+          echo "has-nvidia: $HAS"
+          if [ "$INC" != "true" ]; then echo "FAIL: expected true"; exit 1; fi
+          if [ "$HAS" != "false" ]; then echo "FAIL: expected has-nvidia=false"; exit 1; fi
+          echo "PASS"
+      - name: Cleanup
+        if: always()
+        run: |
+          SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo"
+          $SUDO rm -f /.incontainer

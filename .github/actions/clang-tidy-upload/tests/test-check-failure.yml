@@ -1,0 +1,41 @@
+name: Test check failure aborts the action
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare failing stub check_s3.py and fake binaries
+        run: |
+          mkdir -p tools/clang-tidy-checks
+          cat > tools/clang-tidy-checks/check_s3.py <<'EOF'
+          import sys
+          with open("/tmp/check_s3.log", "a") as f:
+              f.write(" ".join(sys.argv[1:]) + "\n")
+          print("binary unchanged")
+          sys.exit(1)
+          EOF
+          rm -f /tmp/check_s3.log
+          echo "fake clang-tidy" > clang-tidy
+          echo "fake clang-format" > clang-format
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          platform: macos-arm
+          version: "18.1.0"
+          upload-to-s3: false
+      - name: Assert action failed after first check
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat /tmp/check_s3.log || true
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: expected failure"
+            exit 1
+          fi
+          [ "$(wc -l < /tmp/check_s3.log)" -eq 1 ] || { echo "FAIL: expected exactly 1 invocation (set -e)"; exit 1; }
+          grep -qx -- '--s3-key macos-arm/18.1.0/clang-tidy --local-file clang-tidy' /tmp/check_s3.log || { echo "FAIL: wrong args"; exit 1; }
+          echo "PASS"

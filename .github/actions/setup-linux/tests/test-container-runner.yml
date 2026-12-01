@@ -1,0 +1,45 @@
+name: Test container runner (/.incontainer present)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Mark as container runner
+        run: |
+          if [ "$(id -u)" = "0" ]; then touch /.incontainer; else sudo touch /.incontainer; fi
+          ls -l /.incontainer
+      - name: Install mocks
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-mocks.sh"
+      - id: action
+        uses: .
+      - name: Assert docker daemon/cleanup steps skipped
+        run: |
+          cat "$MOCK_LOG"
+          if grep -q 'docker system prune' "$MOCK_LOG"; then echo "FAIL: prune ran in container runner"; exit 1; fi
+          if grep -q 'docker version' "$MOCK_LOG"; then echo "FAIL: docker start step ran"; exit 1; fi
+          if grep -q 'lspci' "$MOCK_LOG"; then echo "FAIL: nvidia check ran"; exit 1; fi
+          grep -q 'docker login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com' "$MOCK_LOG" || { echo "FAIL: ECR login missing"; exit 1; }
+          echo "PASS"
+      - name: Assert env dirs exported
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR:-}"
+          [ "${RUNNER_ARTIFACT_DIR:-}" = "$RUNNER_TEMP/artifacts" ] && [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL"; exit 1; }
+          [ "${RUNNER_TEST_RESULTS_DIR:-}" = "$RUNNER_TEMP/test-results" ] && [ -d "$RUNNER_TEST_RESULTS_DIR" ] || { echo "FAIL"; exit 1; }
+          [ "${RUNNER_DOCS_DIR:-}" = "$RUNNER_TEMP/docs" ] && [ -d "$RUNNER_DOCS_DIR" ] || { echo "FAIL"; exit 1; }
+          echo "PASS"
+      - name: Assert GPU_FLAG consistent with /dev/nvidia devices
+        run: |
+          echo "GPU_FLAG='${GPU_FLAG:-}'"
+          if compgen -G "/dev/nvidia[0-9]" >/dev/null; then
+            [ "${GPU_FLAG:-}" = "--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all" ] || { echo "FAIL: GPU_FLAG expected"; exit 1; }
+          else
+            [ -z "${GPU_FLAG:-}" ] || { echo "FAIL: GPU_FLAG unexpectedly set"; exit 1; }
+          fi
+          echo "PASS"
+      - name: Cleanup marker
+        if: always()
+        run: rm -f /.incontainer || true

@@ -1,0 +1,62 @@
+name: Test login failure is tolerated and pull still runs
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      MOCK_LOG: /tmp/mock-calls.log
+      MOCK_IMAGE_LOCAL: "false"
+      MOCK_PULL_FAIL: "false"
+      MOCK_LOGIN_FAIL: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock aws and docker
+        run: |
+          mkdir -p /tmp/mockbin
+          : > "$MOCK_LOG"
+          cat > /tmp/mockbin/aws <<'EOF'
+          #!/bin/bash
+          echo "aws $*" >> "$MOCK_LOG"
+          if [ "$MOCK_LOGIN_FAIL" = "true" ]; then exit 1; fi
+          echo "fake-ecr-password"
+          EOF
+          cat > /tmp/mockbin/docker <<'EOF'
+          #!/bin/bash
+          echo "docker $*" >> "$MOCK_LOG"
+          case "$1" in
+            login)
+              pw=$(cat)
+              echo "login-password: $pw" >> "$MOCK_LOG"
+              if [ "$MOCK_LOGIN_FAIL" = "true" ]; then exit 1; fi
+              echo "Login Succeeded"; exit 0 ;;
+            manifest)
+              echo '{"config":{"size":1048576},"layers":[{"size":1048576}]}'
+              exit 0 ;;
+            inspect)
+              if [ "$MOCK_IMAGE_LOCAL" = "true" ]; then echo '[{}]'; exit 0; fi
+              exit 1 ;;
+            pull)
+              if [ "$MOCK_PULL_FAIL" = "true" ]; then echo "pull failed" >&2; exit 1; fi
+              echo "pulled $2"; exit 0 ;;
+          esac
+          exit 0
+          EOF
+          chmod +x /tmp/mockbin/aws /tmp/mockbin/docker
+          echo "/tmp/mockbin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image: public.ecr.aws/docker/library/alpine:3.19
+      - name: Assert login retried and pull still ran
+        run: |
+          cat "$MOCK_LOG"
+          COUNT=$(grep -c "^docker login " "$MOCK_LOG")
+          echo "login attempts: $COUNT"
+          if [ "$COUNT" != "3" ]; then
+            echo "FAIL: expected 3 login attempts, got $COUNT"; exit 1
+          fi
+          if ! grep -qx "docker pull public.ecr.aws/docker/library/alpine:3.19" "$MOCK_LOG"; then
+            echo "FAIL: docker pull not called after login failure"; exit 1
+          fi
+          echo "PASS"

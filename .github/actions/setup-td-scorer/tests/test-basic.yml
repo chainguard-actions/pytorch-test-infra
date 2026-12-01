@@ -1,0 +1,45 @@
+name: Test basic usage
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide tools/torchci (fixture) if not present
+        run: |
+          if [ -f tools/torchci/requirements.txt ]; then
+            echo "tools/torchci already present; using real one"
+            echo "USING_FIXTURE=false" >> "$GITHUB_ENV"
+          else
+            mkdir -p tools
+            cp -r tests/fixtures/torchci tools/torchci
+            echo "USING_FIXTURE=true" >> "$GITHUB_ENV"
+          fi
+          ls -la tools/torchci
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          V="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $V"
+          if [ "$V" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert requirements and package installed
+        run: |
+          if [ "$USING_FIXTURE" = "true" ]; then
+            python -c 'import six; print("six", six.__version__)' || { echo "FAIL: six (requirement) not installed"; exit 1; }
+            M="$(python -c 'import torchci_fixture; print(torchci_fixture.MARKER)')" || { echo "FAIL: package not importable"; exit 1; }
+            echo "marker: $M"
+            if [ "$M" != "torchci-fixture-ok" ]; then
+              echo "FAIL: unexpected marker"
+              exit 1
+            fi
+            python -m pip show torchci-fixture || { echo "FAIL: pip does not know torchci-fixture"; exit 1; }
+          else
+            python -m pip list
+          fi
+          echo "PASS"

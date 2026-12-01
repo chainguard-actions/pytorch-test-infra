@@ -1,0 +1,27 @@
+name: Test running action twice keeps nightly
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: first
+        uses: .
+      - name: Assert after first run
+        run: |
+          echo "CHANNEL: ${CHANNEL:-<unset>}"
+          [ "${CHANNEL:-}" = "nightly" ] || { echo "FAIL: expected nightly"; exit 1; }
+          echo "PASS"
+      - id: second
+        uses: .
+      - name: Assert after second run
+        run: |
+          echo "CHANNEL: ${CHANNEL:-<unset>}"
+          if [ "${CHANNEL:-}" != "nightly" ]; then
+            echo "FAIL: expected CHANNEL=nightly"
+            exit 1
+          fi
+          COUNT=$(grep -c '^CHANNEL=' "$GITHUB_ENV" || true)
+          echo "CHANNEL entries in current GITHUB_ENV file: $COUNT"
+          echo "PASS"

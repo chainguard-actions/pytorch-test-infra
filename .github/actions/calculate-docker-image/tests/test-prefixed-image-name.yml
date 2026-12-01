@@ -1,0 +1,45 @@
+name: Test full registry-prefixed image name
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws and docker CLIs (no AWS credentials under act)
+        run: |
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          mkdir -p "$FAKEBIN"
+          cat > "$FAKEBIN/aws" <<'EOF'
+          #!/bin/sh
+          echo "fake-password"
+          EOF
+          cat > "$FAKEBIN/docker" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            login) cat >/dev/null; echo "Login Succeeded"; exit 0 ;;
+            manifest) exit 0 ;;
+          esac
+          echo "fake docker: $*"
+          exit 0
+          EOF
+          chmod +x "$FAKEBIN/aws" "$FAKEBIN/docker"
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image-name: example.registry.local/myrepo/prebuilt:sometag
+          docker-build-dir: tests/fixtures/docker
+          docker-registry: example.registry.local
+          repo-name: myrepo
+          always-rebuild: "true"
+      - name: Assert image passed through unchanged
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "example.registry.local/myrepo/prebuilt:sometag" ]; then
+            echo "FAIL: expected prefixed image unchanged"
+            exit 1
+          fi
+          echo "PASS"

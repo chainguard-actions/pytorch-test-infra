@@ -1,0 +1,64 @@
+name: Test custom docker-registry is used for login
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      MOCK_LOG: /tmp/mock-calls.log
+      MOCK_IMAGE_LOCAL: "false"
+      MOCK_PULL_FAIL: "false"
+      MOCK_LOGIN_FAIL: "false"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock aws and docker
+        run: |
+          mkdir -p /tmp/mockbin
+          : > "$MOCK_LOG"
+          cat > /tmp/mockbin/aws <<'EOF'
+          #!/bin/bash
+          echo "aws $*" >> "$MOCK_LOG"
+          if [ "$MOCK_LOGIN_FAIL" = "true" ]; then exit 1; fi
+          echo "fake-ecr-password"
+          EOF
+          cat > /tmp/mockbin/docker <<'EOF'
+          #!/bin/bash
+          echo "docker $*" >> "$MOCK_LOG"
+          case "$1" in
+            login)
+              pw=$(cat)
+              echo "login-password: $pw" >> "$MOCK_LOG"
+              if [ "$MOCK_LOGIN_FAIL" = "true" ]; then exit 1; fi
+              echo "Login Succeeded"; exit 0 ;;
+            manifest)
+              echo '{"config":{"size":1048576},"layers":[{"size":1048576}]}'
+              exit 0 ;;
+            inspect)
+              if [ "$MOCK_IMAGE_LOCAL" = "true" ]; then echo '[{}]'; exit 0; fi
+              exit 1 ;;
+            pull)
+              if [ "$MOCK_PULL_FAIL" = "true" ]; then echo "pull failed" >&2; exit 1; fi
+              echo "pulled $2"; exit 0 ;;
+          esac
+          exit 0
+          EOF
+          chmod +x /tmp/mockbin/aws /tmp/mockbin/docker
+          echo "/tmp/mockbin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image: 123456789012.dkr.ecr.us-east-1.amazonaws.com/custom/image:v1
+          docker-registry: 123456789012.dkr.ecr.us-east-1.amazonaws.com
+      - name: Assert custom registry used
+        run: |
+          cat "$MOCK_LOG"
+          if ! grep -qx "docker login -u AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com" "$MOCK_LOG"; then
+            echo "FAIL: docker login with custom registry not called"; exit 1
+          fi
+          if grep -q "308535385114" "$MOCK_LOG"; then
+            echo "FAIL: default registry used despite override"; exit 1
+          fi
+          if ! grep -qx "docker pull 123456789012.dkr.ecr.us-east-1.amazonaws.com/custom/image:v1" "$MOCK_LOG"; then
+            echo "FAIL: docker pull not called with image"; exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,45 @@
+name: Test late report inline list
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC/relay stand-in
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/start_mock_relay.sh"
+      - id: action
+        uses: .
+        with:
+          event-type: late-report
+          triage-verdict-list: >-
+            [{"delivery_id":"d1","workflow_name":"downstream-ci","job_name":"build-npu","check_run_id":123456789,
+              "triage_verdict":{"schema_version":1,"category":"upstream","confidence":"high","summary":"aten::foo changed"}},
+             {"delivery_id":"d2","workflow_name":"downstream-ci","job_name":"test-npu",
+              "triage_verdict":{"schema_version":1,"category":"flake","confidence":"low","summary":"flaky"}}]
+          callback-url: http://127.0.0.1:${{ env.RELAY_PORT }}/github/callback
+      - name: Assert late-report payload
+        run: |
+          cat /tmp/relay-mock.log || true
+          python3 - <<'EOF'
+          import json, os, sys
+          d = os.environ["RELAY_DIR"]
+          posts = sorted(p for p in os.listdir(d) if p.startswith("post-") and p.endswith(".json"))
+          print("posts:", posts)
+          if len(posts) != 1:
+              sys.exit("FAIL: expected exactly 1 POST")
+          p = json.load(open(os.path.join(d, posts[0])))
+          print(json.dumps(p, indent=2))
+          if open(os.path.join(d, "post-1.auth")).read() != "Bearer fake-oidc-jwt":
+              sys.exit("FAIL: bad auth header")
+          if p.get("event_type") != "late-report":
+              sys.exit("FAIL: event_type should be late-report")
+          if "workflow" in p:
+              sys.exit("FAIL: late report must not carry this job's workflow block")
+          reports = p.get("reports", [])
+          if [r.get("job_name") for r in reports] != ["build-npu", "test-npu"]:
+              sys.exit(f"FAIL: unexpected reports {reports}")
+          if reports[0].get("check_run_id") != 123456789:
+              sys.exit("FAIL: check_run_id not passed through")
+          print("PASS")
+          EOF
