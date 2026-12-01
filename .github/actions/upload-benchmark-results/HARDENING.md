@@ -10,39 +10,36 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261125-223308** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
+Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261125-223308** was hardened automatically. 1 finding(s) were identified and resolved across 2 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-action.yml has composite steps that point to a mutable branch instead of a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'. Pin both to a commit SHA.
+action.yml has composite steps that point at a mutable branch instead of a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'. Pin both to a commit SHA.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:119`
-
-### github-env-injection (severity: high)
-
-In the 'Install dependencies' step, the line 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV' writes $RUNNER_TEMP to $GITHUB_ENV. RUNNER_TEMP is an inherited process env var that this run: script reads but does not set, so it counts as untrusted. It is written without the printf '%s' ... | tr -d '\n\r' sanitization step. A value containing newlines could add arbitrary environment variables. Sanitize it into a local variable first, then write that, and quote "$GITHUB_ENV".
-
-Locations:
-
-- `action.yml:41`
+- `action.yml:118`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses, github-env-injection
+**Fixes applied:** unpinned-uses
 
 **Notes:**
 
-I fixed both findings in action.yml.
+In action.yml, I pinned the two composite steps that used @main (pytorch/test-infra/.github/actions/setup-uv and pytorch/test-infra/.github/actions/get-workflow-job-id) to d50cbade0e174f113111122f50b7a814b9b4c61d, with a '# main' comment after each. That is the upstream_commit this version (v20261125-223308) was built from, so both sub-actions match the code they shipped with. The current tip of main resolves to 4fb10c14e852de185afae6dc3584bb720ab1a074; I didn't use it because main has moved on since this release. I did not look up d50cbade separately; it is the commit given in the request. Nothing was run or tested.
 
-- unpinned-uses: The setup-uv and get-workflow-job-id steps now point at commit d50cbade0e174f113111122f50b7a814b9b4c61d instead of the `main` branch, with a `# main` comment kept for readability. That's the upstream_commit this mirror version was built from, and I confirmed the SHA with lookup_action_sha.
-- github-env-injection: The VIRTUAL_ENV value is now put in a local variable and run through `printf '%s' ... | tr -d '\n\r'` before it's written, and `$GITHUB_ENV` is now quoted.
+### Iteration 2
 
-I also changed two lines the findings didn't flag. The DEVICE_TYPE value written to `$GITHUB_ENV` comes from command output, so I strip newlines from it the same way. On the DEVICE_NAME write, I only added quotes around `$GITHUB_ENV`. Nothing has been run or tested since the edits.
+**Fixes applied:** github-env-injection
+
+**Notes:**
+
+I fixed the finding in action.yml's 'Install dependencies' step. The VIRTUAL_ENV path built from RUNNER_TEMP now goes through printf | tr -d '\n\r' before it is written to "$GITHUB_ENV" (now quoted). The `export VIRTUAL_ENV` line is unchanged.
+
+I also made one change the finding didn't ask for. In the 'Get device type' step, DEVICE_TYPE comes from command output (nvidia-smi, rocminfo and similar), and it now has newlines removed with bash parameter expansion before it is written to GITHUB_ENV. Parameter expansion leaves those commands' exit status alone, so the step still fails when they fail. Neither change has been run or tested.
 
