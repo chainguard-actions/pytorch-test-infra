@@ -1,0 +1,58 @@
+name: Test with a CUDA version
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install Windows tool shims (powershell, cygpath) and fast-fail EC2 metadata curl
+        run: |
+          set -eu
+          SHIM_DIR="$RUNNER_TEMP/win-shims"
+          mkdir -p "$SHIM_DIR"
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+          cat > "$SHIM_DIR/powershell" <<'EOF'
+          #!/bin/sh
+          exit 0
+          EOF
+          cat > "$SHIM_DIR/cygpath" <<'EOF'
+          #!/bin/sh
+          for a in "$@"; do last="$a"; done
+          echo "$last"
+          EOF
+          cat > "$SHIM_DIR/curl" <<EOF
+          #!/bin/sh
+          case "\$*" in
+            *169.254.169.254*) exit 22 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+          chmod +x "$SHIM_DIR/powershell" "$SHIM_DIR/cygpath" "$SHIM_DIR/curl"
+          echo "$SHIM_DIR" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: "12.1"
+      - name: Assert step succeeded and env exported
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR:-}"
+          echo "RUNNER_TEST_RESULTS_DIR=${RUNNER_TEST_RESULTS_DIR:-}"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: unexpected outcome"
+            exit 1
+          fi
+          case "${RUNNER_ARTIFACT_DIR:-}" in
+            */artifacts) ;;
+            *) echo "FAIL: RUNNER_ARTIFACT_DIR not set correctly"; exit 1 ;;
+          esac
+          case "${RUNNER_TEST_RESULTS_DIR:-}" in
+            */test-results) ;;
+            *) echo "FAIL: RUNNER_TEST_RESULTS_DIR not set correctly"; exit 1 ;;
+          esac
+          [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL: artifact dir missing"; exit 1; }
+          [ -d "$RUNNER_TEST_RESULTS_DIR" ] || { echo "FAIL: test-results dir missing"; exit 1; }
+          echo "PASS"

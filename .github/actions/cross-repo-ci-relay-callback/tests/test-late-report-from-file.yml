@@ -1,0 +1,56 @@
+name: Test late-report reading triage-verdict-list from @file
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Write empty report list file
+        run: echo '[]' > "$RUNNER_TEMP/verdicts.json"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          event-type: late-report
+          triage-verdict-list: '@${{ runner.temp }}/verdicts.json'
+      - name: Assert action outcome
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ -n "$ACTIONS_ID_TOKEN_REQUEST_URL" ]; then EXPECT=success; else EXPECT=failure; fi
+          echo "expected: $EXPECT"
+          if [ "$OUTCOME" != "$EXPECT" ]; then
+            echo "FAIL: expected outcome '$EXPECT'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert shipped script reads @file and rejects a missing file
+        run: |
+          SCRIPT="$GITHUB_WORKSPACE/report_callback.py"
+          [ -f "$SCRIPT" ] || SCRIPT="$(find "$GITHUB_WORKSPACE" -name report_callback.py -path '*cross-repo-ci-relay-callback*' | head -1)"
+          set +e
+          OUT=$(env -i PATH="$PATH" OIDC_TOKEN=dummy CALLBACK_URL=http://127.0.0.1:9/ \
+            EVENT_TYPE_OVERRIDE=late-report TRIAGE_VERDICT_LIST="@$RUNNER_TEMP/verdicts.json" python3 "$SCRIPT" 2>&1)
+          RC=$?
+          set -e
+          echo "rc: $RC output: $OUT"
+          if [ "$RC" -ne 0 ] || ! echo "$OUT" | grep -q "no reports to send"; then
+            echo "FAIL: expected success with 'no reports to send'"
+            exit 1
+          fi
+          set +e
+          OUT=$(env -i PATH="$PATH" OIDC_TOKEN=dummy CALLBACK_URL=http://127.0.0.1:9/ \
+            EVENT_TYPE_OVERRIDE=late-report TRIAGE_VERDICT_LIST="@$RUNNER_TEMP/does-not-exist.json" python3 "$SCRIPT" 2>&1)
+          RC=$?
+          set -e
+          echo "rc: $RC output: $OUT"
+          if [ "$RC" -eq 0 ] || ! echo "$OUT" | grep -q "cannot read the triage-verdict-list file"; then
+            echo "FAIL: expected failure reading missing file"
+            exit 1
+          fi
+          echo "PASS"

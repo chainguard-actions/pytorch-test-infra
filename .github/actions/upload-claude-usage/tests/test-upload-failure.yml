@@ -1,0 +1,29 @@
+name: Test S3 upload failure is best-effort
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install failing fake aws CLI and metrics file
+        run: |
+          rm -f /tmp/claude_usage.json /tmp/fake-aws-args
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          printf '#!/bin/sh\necho "$@" > /tmp/fake-aws-args\necho "upload failed" >&2\nexit 1\n' > "$RUNNER_TEMP/fakebin/aws"
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          echo '[{"type":"result","duration_ms":10,"num_turns":2}]' > "$RUNNER_TEMP/claude.json"
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/claude.json
+      - name: Assert step succeeded despite upload failure
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          [ "$OUTCOME" = "success" ] || { echo "FAIL: expected success"; exit 1; }
+          test -f /tmp/fake-aws-args || { echo "FAIL: aws was not attempted"; exit 1; }
+          [ "$(jq -r .duration_ms /tmp/claude_usage.json)" = "10" ] || { echo "FAIL: bad payload"; exit 1; }
+          echo "PASS"

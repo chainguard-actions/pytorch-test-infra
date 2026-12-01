@@ -1,0 +1,88 @@
+name: Test all buildx inputs are forwarded
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker (no remote BuildKit under act)
+        run: |
+          rm -rf /tmp/fakedocker /tmp/fakebin
+          mkdir -p /tmp/fakedocker /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker.sh" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo ok > /tmp/fakedocker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/pytorch/img:v1
+          context: docker/ctx
+          file: docker/ctx/Dockerfile.custom
+          target: runtime
+          build-args: |
+            FOO=bar
+            MSG=hello world
+          labels: |
+            org.opencontainers.image.title=img
+            org.opencontainers.image.version=1.0
+          cache-from: |
+            type=registry,ref=ghcr.io/pytorch/img:cache
+          cache-to: |
+            type=registry,ref=ghcr.io/pytorch/img:cache,mode=max
+          connect-delay: '0'
+      - name: Assert image output
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/pytorch/img:v1" ]; then
+            echo "FAIL"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert buildx args
+        run: |
+          set -e
+          case "$(uname -m)" in
+            aarch64|arm64) plat=linux/arm64 ;;
+            *) plat=linux/amd64 ;;
+          esac
+          expected=$(cat <<EOF
+          buildx
+          build
+          --tag
+          ghcr.io/pytorch/img:v1
+          --platform
+          $plat
+          --file
+          docker/ctx/Dockerfile.custom
+          --target
+          runtime
+          --build-arg
+          FOO=bar
+          --build-arg
+          MSG=hello world
+          --label
+          org.opencontainers.image.title=img
+          --label
+          org.opencontainers.image.version=1.0
+          --cache-from
+          type=registry,ref=ghcr.io/pytorch/img:cache
+          --cache-to
+          type=registry,ref=ghcr.io/pytorch/img:cache,mode=max
+          --push
+          docker/ctx
+          EOF
+          )
+          expected="$(echo "$expected" | sed 's/^ *//')"
+          actual="$(cat /tmp/fakedocker/args-1.txt)"
+          echo "---- actual"; echo "$actual"
+          echo "---- expected"; echo "$expected"
+          if [ "$actual" != "$expected" ]; then
+            echo "FAIL: buildx args mismatch"
+            diff <(echo "$expected") <(echo "$actual") || true
+            exit 1
+          fi
+          echo "PASS"

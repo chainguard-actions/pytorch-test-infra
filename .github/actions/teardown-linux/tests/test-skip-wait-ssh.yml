@@ -1,0 +1,43 @@
+name: Test skip-wait-ssh with running containers
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker and who on PATH
+        run: |
+          mkdir -p /tmp/fakebin
+          rm -f /tmp/docker-calls.log /tmp/who-calls.log
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/docker-calls.log
+          case "$1" in
+            ps) echo "abc123"; echo "def456" ;;
+          esac
+          exit 0
+          EOF
+          cat > /tmp/fakebin/who <<'EOF'
+          #!/bin/bash
+          echo "called" >> /tmp/who-calls.log
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/docker /tmp/fakebin/who
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          skip-wait-ssh: "true"
+      - name: Assert docker calls and ssh wait skipped
+        run: |
+          echo "--- docker calls ---"
+          cat /tmp/docker-calls.log || true
+          grep -qx "ps -q" /tmp/docker-calls.log || { echo "FAIL: docker ps -q not called"; exit 1; }
+          grep -qx "stop abc123 def456" /tmp/docker-calls.log || { echo "FAIL: docker stop not called with container ids"; exit 1; }
+          grep -qx "system prune -af" /tmp/docker-calls.log || { echo "FAIL: docker system prune -af not called"; exit 1; }
+          if [ -f /tmp/who-calls.log ]; then
+            echo "FAIL: who was called although skip-wait-ssh was set"
+            exit 1
+          fi
+          echo "PASS"

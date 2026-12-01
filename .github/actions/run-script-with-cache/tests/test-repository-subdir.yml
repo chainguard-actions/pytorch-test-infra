@@ -1,0 +1,35 @@
+name: Test script run inside repository subdirectory
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare env file and script in subdir
+        run: |
+          ENVF="$RUNNER_TEMP/build_env.sh"
+          printf 'export CONDA_RUN=""\n' > "$ENVF"
+          echo "BUILD_ENV_FILE=$ENVF" >> "$GITHUB_ENV"
+          echo "CONDA_RUN=" >> "$GITHUB_ENV"
+          mkdir -p act-subrepo/scripts
+          cat > act-subrepo/scripts/build.sh <<'EOF'
+          pwd > "$GITHUB_WORKSPACE/act-subdir-marker.txt"
+          EOF
+      - id: action
+        uses: .
+        with:
+          repository: act-subrepo
+          script: scripts/build.sh
+      - name: Assert script ran in subdir
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/act-subdir-marker.txt" ]; then
+            echo "FAIL: marker not created"
+            exit 1
+          fi
+          ACTUAL="$(cat "$GITHUB_WORKSPACE/act-subdir-marker.txt")"
+          echo "actual: $ACTUAL"
+          case "$ACTUAL" in
+            */act-subrepo) echo "PASS" ;;
+            *) echo "FAIL: expected working dir ending in /act-subrepo"; exit 1 ;;
+          esac

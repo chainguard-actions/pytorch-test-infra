@@ -1,0 +1,89 @@
+name: Test usage inside a container runner (/.incontainer present)
+on:
+  workflow_dispatch:
+env:
+  CI: "true"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Mark as container runner and install fakes
+        run: |
+          set -eu
+          touch /.incontainer 2>/dev/null || sudo touch /.incontainer
+          FAKE="$RUNNER_TEMP/fakebin"
+          LOG="$RUNNER_TEMP/fake.log"
+          mkdir -p "$FAKE"
+          : > "$LOG"
+          cat > "$FAKE/curl" <<EOF
+          #!/bin/bash
+          echo "curl \$*" >> "$LOG"
+          case "\$*" in
+            *api/token*) echo "fake-token"; exit 0 ;;
+            *meta-data/*) echo "fake-value"; exit 0 ;;
+          esac
+          exit 22
+          EOF
+          cat > "$FAKE/aws" <<EOF
+          #!/bin/bash
+          echo "aws \$*" >> "$LOG"
+          case "\$1 \$2" in
+            "sts get-caller-identity")
+              printf '{\n    "Account": "210987654321",\n}\n'
+              ;;
+            "ecr get-login-password") echo "pw2" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+          cat > "$FAKE/docker" <<EOF
+          #!/bin/bash
+          if [ "\$1" = login ]; then pw=\$(cat); echo "docker \$* pw=\$pw" >> "$LOG"; else echo "docker \$*" >> "$LOG"; fi
+          exit 0
+          EOF
+          cat > "$FAKE/sudo" <<EOF
+          #!/bin/bash
+          echo "sudo \$*" >> "$LOG"
+          exec "\$@"
+          EOF
+          cat > "$FAKE/systemctl" <<EOF
+          #!/bin/bash
+          echo "systemctl \$*" >> "$LOG"
+          exit 0
+          EOF
+          cat > "$FAKE/lspci" <<EOF
+          #!/bin/bash
+          echo "lspci \$*" >> "$LOG"
+          EOF
+          chmod +x "$FAKE"/*
+          echo "$FAKE" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Cleanup container marker
+        if: always()
+        run: rm -f /.incontainer 2>/dev/null || sudo rm -f /.incontainer || true
+      - name: Assert container path behavior
+        run: |
+          LOG="$RUNNER_TEMP/fake.log"
+          cat "$LOG"
+          if [ -z "$RUNNER_ARTIFACT_DIR" ] || [ ! -d "$RUNNER_ARTIFACT_DIR" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR not set up"
+            exit 1
+          fi
+          if ! grep -q "docker login --username AWS --password-stdin 210987654321.dkr.ecr.us-east-1.amazonaws.com pw=pw2" "$LOG"; then
+            echo "FAIL: expected ECR login"
+            exit 1
+          fi
+          if grep -q "docker system prune" "$LOG"; then
+            echo "FAIL: docker prune must be skipped in container runner"
+            exit 1
+          fi
+          if grep -q "^lspci" "$LOG"; then
+            echo "FAIL: nvidia lspci check must be skipped in container runner"
+            exit 1
+          fi
+          if ! compgen -G "/dev/nvidia[0-9]" >/dev/null && [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG set without NVIDIA device"
+            exit 1
+          fi
+          echo "PASS"

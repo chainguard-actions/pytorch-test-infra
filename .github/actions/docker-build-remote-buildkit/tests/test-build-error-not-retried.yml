@@ -1,0 +1,33 @@
+name: Test real build error is not retried
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker (no remote BuildKit under act)
+        run: |
+          rm -rf /tmp/fakedocker /tmp/fakebin
+          mkdir -p /tmp/fakedocker /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker.sh" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo builderror > /tmp/fakedocker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          tags: ghcr.io/pytorch/img:broken
+          connect-attempts: '5'
+          connect-delay: '0'
+      - name: Assert failed once without retry
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          [ "$OUTCOME" = "failure" ] || { echo "FAIL: expected failure"; exit 1; }
+          count=$(cat /tmp/fakedocker/count)
+          echo "build attempts: $count"
+          [ "$count" = "1" ] || { echo "FAIL: real build error must not be retried"; exit 1; }
+          echo "PASS"

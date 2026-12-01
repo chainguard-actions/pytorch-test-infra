@@ -1,0 +1,35 @@
+name: Test full ECR image name is used as-is
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws and docker CLIs
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          printf '#!/bin/sh\necho fake-password\nexit 0\n' > "$RUNNER_TEMP/fakebin/aws"
+          printf '#!/bin/sh\necho "docker $*" >> /tmp/fake-docker.log\ncat >/dev/null 2>&1 || true\nexit 0\n' > "$RUNNER_TEMP/fakebin/docker"
+          chmod +x "$RUNNER_TEMP/fakebin/aws" "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f /tmp/calc-docker-build-args.txt
+          chmod +x tests/fixtures/docker/build.sh
+      - id: action
+        uses: .
+        with:
+          docker-image-name: 308535385114.dkr.ecr.us-east-1.amazonaws.com/myrepo/my-image:abc123
+          docker-build-dir: tests/fixtures/docker
+          repo-name: myrepo
+          always-rebuild: "true"
+      - name: Assert docker-image is unchanged
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          EXPECTED="308535385114.dkr.ecr.us-east-1.amazonaws.com/myrepo/my-image:abc123"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL: expected '$EXPECTED'"
+            exit 1
+          fi
+          echo "PASS"

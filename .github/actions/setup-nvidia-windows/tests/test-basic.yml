@@ -1,0 +1,70 @@
+name: Test basic usage (driver update + verification invoked)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # The action uses "shell: cmd" (Windows). Under act on Linux we provide a
+      # fake "cmd" interpreter and a fake "nvidia-smi" that record what the
+      # action asks them to run, so we can verify the action's behavior.
+      - name: Install fake cmd and nvidia-smi
+        run: |
+          mkdir -p /tmp/fakebin /tmp/fake-log
+          : > /tmp/fake-log/calls.log
+          cat > /tmp/fakebin/cmd <<'EOF'
+          #!/bin/bash
+          LOG=/tmp/fake-log/calls.log
+          echo "ARGS: $*" >> "$LOG"
+          script=""
+          for a in "$@"; do
+            for tok in $a; do
+              t="${tok//\"/}"
+              if [ -f "$t" ]; then script="$t"; fi
+            done
+          done
+          if [ -z "$script" ]; then
+            echo "fake cmd: could not locate script in args: $*"
+            exit 1
+          fi
+          echo "SCRIPT_BEGIN" >> "$LOG"
+          cat "$script" >> "$LOG"
+          echo "SCRIPT_END" >> "$LOG"
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            case "$line" in
+              *driver_update.bat*) echo "DRIVER_UPDATE_CALLED" >> "$LOG" ;;
+              nvidia-smi*) nvidia-smi || exit $? ;;
+            esac
+          done < "$script"
+          exit 0
+          EOF
+          cat > /tmp/fakebin/nvidia-smi <<'EOF'
+          #!/bin/bash
+          echo "NVIDIA_SMI_CALLED" >> /tmp/fake-log/calls.log
+          echo "NVIDIA-SMI 999.99 Driver Version: 999.99 CUDA Version: 99.9"
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/cmd /tmp/fakebin/nvidia-smi
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert driver update script and nvidia-smi were invoked
+        run: |
+          echo "---- log ----"
+          cat /tmp/fake-log/calls.log
+          echo "-------------"
+          if ! grep -q 'scripts\\driver_update.bat' /tmp/fake-log/calls.log; then
+            echo "FAIL: driver_update.bat was not referenced"
+            exit 1
+          fi
+          if ! grep -q 'DRIVER_UPDATE_CALLED' /tmp/fake-log/calls.log; then
+            echo "FAIL: driver update step not executed"
+            exit 1
+          fi
+          if ! grep -q 'NVIDIA_SMI_CALLED' /tmp/fake-log/calls.log; then
+            echo "FAIL: nvidia-smi was not invoked"
+            exit 1
+          fi
+          echo "PASS"

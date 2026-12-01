@@ -1,0 +1,50 @@
+name: Test basic usage (no s3 upload)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare stub check_s3.py (no local binaries, so GHA upload is a no-op warning)
+        run: |
+          mkdir -p tools/clang-tidy-checks
+          if [ -f tools/clang-tidy-checks/check_s3.py ]; then
+            cp tools/clang-tidy-checks/check_s3.py /tmp/check_s3.py.orig
+          fi
+          cat > tools/clang-tidy-checks/check_s3.py <<'EOF'
+          import sys
+          with open("/tmp/check_s3_calls.log", "a") as f:
+              f.write(" ".join(sys.argv[1:]) + "\n")
+          sys.exit(0)
+          EOF
+          rm -f /tmp/check_s3_calls.log
+          # Do NOT create clang-tidy / clang-format: the artifact server is not
+          # available under act, and upload-artifact uses if-no-files-found: warn,
+          # so missing files lead to a warning instead of an unauthorized upload.
+          rm -f clang-tidy clang-format
+      - id: action
+        uses: .
+        with:
+          platform: linux64
+          version: "17.0.6"
+          upload-to-s3: "false"
+      - name: Assert check_s3 invoked with correct keys
+        run: |
+          cat /tmp/check_s3_calls.log
+          grep -qx -- "--s3-key linux64/17.0.6/clang-tidy --local-file clang-tidy" /tmp/check_s3_calls.log || { echo "FAIL: clang-tidy check missing"; exit 1; }
+          grep -qx -- "--s3-key linux64/17.0.6/clang-format --local-file clang-format" /tmp/check_s3_calls.log || { echo "FAIL: clang-format check missing"; exit 1; }
+          [ "$(wc -l < /tmp/check_s3_calls.log)" -eq 2 ] || { echo "FAIL: expected exactly 2 calls"; exit 1; }
+          echo "PASS"
+      - name: Assert action outcome success
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          [ "$OUTCOME" = "success" ] || { echo "FAIL"; exit 1; }
+          echo "PASS"
+      - name: Restore original script
+        if: always()
+        run: |
+          if [ -f /tmp/check_s3.py.orig ]; then cp /tmp/check_s3.py.orig tools/clang-tidy-checks/check_s3.py; fi
+          rm -f clang-tidy clang-format

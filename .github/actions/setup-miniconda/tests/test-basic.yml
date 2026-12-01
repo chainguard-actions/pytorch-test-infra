@@ -1,0 +1,67 @@
+name: Test basic usage (defaults)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+      - name: Assert conda environment exported
+        shell: bash
+        run: |
+          echo "CONDA_ENV=$CONDA_ENV"
+          echo "CONDA_PREFIX=$CONDA_PREFIX"
+          echo "CONDA_RUN=$CONDA_RUN"
+          echo "CONDA_INSTALL=$CONDA_INSTALL"
+          echo "CONDA_EXE=$CONDA_EXE"
+          expected="${RUNNER_TEMP}/conda_environment_${GITHUB_RUN_ID}"
+          if [ "$CONDA_PREFIX" != "$expected" ]; then
+            echo "FAIL: CONDA_PREFIX expected '$expected'"
+            exit 1
+          fi
+          if [ "$CONDA_ENV" != "$CONDA_PREFIX" ]; then
+            echo "FAIL: CONDA_ENV should equal CONDA_PREFIX"
+            exit 1
+          fi
+          if [ ! -d "$CONDA_PREFIX" ]; then
+            echo "FAIL: conda env dir missing"
+            exit 1
+          fi
+          if [ -z "$CONDA_RUN" ] || [ -z "$CONDA_INSTALL" ]; then
+            echo "FAIL: CONDA_RUN / CONDA_INSTALL not set"
+            exit 1
+          fi
+          if [ "$CONDA_EXE" != "${RUNNER_TEMP}/miniconda/bin/conda" ]; then
+            echo "FAIL: CONDA_EXE unexpected"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert python version and default packages
+        shell: bash
+        run: |
+          PYV=$($CONDA_RUN python -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+          echo "python: $PYV"
+          if [ "$PYV" != "3.9" ]; then
+            echo "FAIL: expected python 3.9"
+            exit 1
+          fi
+          CMAKEV=$($CONDA_RUN cmake --version | head -n1)
+          echo "cmake: $CMAKEV"
+          case "$CMAKEV" in
+            *3.22*) ;;
+            *) echo "FAIL: expected cmake 3.22"; exit 1 ;;
+          esac
+          $CONDA_RUN ninja --version || { echo "FAIL: ninja missing"; exit 1; }
+          echo "PASS"
+      - name: Assert channel priority reset
+        shell: bash
+        run: |
+          OUT=$(conda config --show channel_priority)
+          echo "$OUT"
+          if ! echo "$OUT" | grep -q "disabled"; then
+            echo "FAIL: channel_priority should be disabled"
+            exit 1
+          fi
+          echo "PASS"

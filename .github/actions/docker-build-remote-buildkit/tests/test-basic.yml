@@ -1,0 +1,55 @@
+name: Test basic build with mixed tag separators
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker (no remote BuildKit under act)
+        run: |
+          rm -rf /tmp/fakedocker /tmp/fakebin
+          mkdir -p /tmp/fakedocker /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker.sh" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo ok > /tmp/fakedocker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: |
+            ghcr.io/pytorch/my-image:abc123 , ghcr.io/pytorch/my-image:latest
+            ghcr.io/pytorch/my-image:third
+          connect-delay: '0'
+      - name: Assert image output is the first tag
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/pytorch/my-image:abc123" ]; then
+            echo "FAIL: expected first tag"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert builder registered and buildx args
+        run: |
+          set -e
+          cat /tmp/fakedocker/create.log
+          grep -q -- "--driver remote" /tmp/fakedocker/create.log || { echo "FAIL: builder not created with remote driver"; exit 1; }
+          grep -q "tcp://buildkitd-" /tmp/fakedocker/create.log || { echo "FAIL: buildkit address missing"; exit 1; }
+          count=$(cat /tmp/fakedocker/count)
+          echo "build count: $count"
+          [ "$count" = "1" ] || { echo "FAIL: expected exactly one build"; exit 1; }
+          case "$(uname -m)" in
+            aarch64|arm64) plat=linux/arm64 ;;
+            *) plat=linux/amd64 ;;
+          esac
+          actual="$(tr '\n' ' ' < /tmp/fakedocker/args-1.txt)"
+          expected="buildx build --tag ghcr.io/pytorch/my-image:abc123 --tag ghcr.io/pytorch/my-image:latest --tag ghcr.io/pytorch/my-image:third --platform $plat --push . "
+          echo "actual:   [$actual]"
+          echo "expected: [$expected]"
+          if [ "$actual" != "$expected" ]; then
+            echo "FAIL: buildx args mismatch"
+            exit 1
+          fi
+          echo "PASS"

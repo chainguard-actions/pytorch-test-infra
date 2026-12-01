@@ -1,0 +1,47 @@
+name: Test default upload-to-s3 (omitted)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare stub check_s3.py (no local binaries, so GHA upload is a no-op warning)
+        run: |
+          mkdir -p tools/clang-tidy-checks
+          if [ -f tools/clang-tidy-checks/check_s3.py ]; then
+            cp tools/clang-tidy-checks/check_s3.py /tmp/check_s3.py.orig
+          fi
+          cat > tools/clang-tidy-checks/check_s3.py <<'EOF'
+          import sys
+          with open("/tmp/check_s3_calls.log", "a") as f:
+              f.write(" ".join(sys.argv[1:]) + "\n")
+          sys.exit(0)
+          EOF
+          rm -f /tmp/check_s3_calls.log
+          # No binaries: upload-artifact (if-no-files-found: warn) then skips
+          # the upload that would otherwise fail with "unauthorized" under act.
+          rm -f clang-tidy clang-format
+      - id: action
+        uses: .
+        with:
+          platform: macos-arm
+          version: "15.0.0"
+      - name: Assert check_s3 invoked with correct keys
+        run: |
+          cat /tmp/check_s3_calls.log
+          grep -qx -- "--s3-key macos-arm/15.0.0/clang-tidy --local-file clang-tidy" /tmp/check_s3_calls.log || { echo "FAIL: clang-tidy check missing"; exit 1; }
+          grep -qx -- "--s3-key macos-arm/15.0.0/clang-format --local-file clang-format" /tmp/check_s3_calls.log || { echo "FAIL: clang-format check missing"; exit 1; }
+          echo "PASS"
+      - name: Assert action succeeded (S3 steps skipped by default)
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          [ "$OUTCOME" = "success" ] || { echo "FAIL"; exit 1; }
+          echo "PASS"
+      - name: Restore original script
+        if: always()
+        run: |
+          if [ -f /tmp/check_s3.py.orig ]; then cp /tmp/check_s3.py.orig tools/clang-tidy-checks/check_s3.py; fi
+          rm -f clang-tidy clang-format

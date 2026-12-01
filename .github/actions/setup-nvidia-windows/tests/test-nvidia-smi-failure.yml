@@ -1,0 +1,66 @@
+name: Test failure when nvidia-smi verification fails
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake cmd and failing nvidia-smi
+        run: |
+          mkdir -p /tmp/fakebin /tmp/fake-log
+          : > /tmp/fake-log/calls.log
+          cat > /tmp/fakebin/cmd <<'EOF'
+          #!/bin/bash
+          LOG=/tmp/fake-log/calls.log
+          echo "ARGS: $*" >> "$LOG"
+          script=""
+          for a in "$@"; do
+            for tok in $a; do
+              t="${tok//\"/}"
+              if [ -f "$t" ]; then script="$t"; fi
+            done
+          done
+          if [ -z "$script" ]; then
+            echo "fake cmd: could not locate script in args: $*"
+            exit 1
+          fi
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            case "$line" in
+              *driver_update.bat*) echo "DRIVER_UPDATE_CALLED" >> "$LOG" ;;
+              nvidia-smi*) nvidia-smi || exit $? ;;
+            esac
+          done < "$script"
+          exit 0
+          EOF
+          cat > /tmp/fakebin/nvidia-smi <<'EOF'
+          #!/bin/bash
+          echo "NVIDIA_SMI_CALLED" >> /tmp/fake-log/calls.log
+          echo "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver."
+          exit 9
+          EOF
+          chmod +x /tmp/fakebin/cmd /tmp/fakebin/nvidia-smi
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        continue-on-error: true
+      - name: Assert action failed because verification failed
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat /tmp/fake-log/calls.log
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: expected action to fail when nvidia-smi fails"
+            exit 1
+          fi
+          if ! grep -q 'DRIVER_UPDATE_CALLED' /tmp/fake-log/calls.log; then
+            echo "FAIL: driver update should have run before verification"
+            exit 1
+          fi
+          if ! grep -q 'NVIDIA_SMI_CALLED' /tmp/fake-log/calls.log; then
+            echo "FAIL: nvidia-smi was not invoked"
+            exit 1
+          fi
+          echo "PASS"

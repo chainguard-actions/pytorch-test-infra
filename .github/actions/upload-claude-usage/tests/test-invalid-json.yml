@@ -1,0 +1,43 @@
+name: Test invalid or result-less metrics file skips upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI and bad metrics files
+        run: |
+          rm -f /tmp/claude_usage.json /tmp/fake-aws-args
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          printf '#!/bin/sh\necho "$@" > /tmp/fake-aws-args\n' > "$RUNNER_TEMP/fakebin/aws"
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          printf '[{"type":"result","duration_ms":12' > "$RUNNER_TEMP/truncated.json"
+          printf '[{"type":"system"},{"type":"assistant"}]' > "$RUNNER_TEMP/noresult.json"
+          printf '{"type":"result","duration_ms":5}' > "$RUNNER_TEMP/notarray.json"
+      - id: truncated
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/truncated.json
+      - id: noresult
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/noresult.json
+      - id: notarray
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/notarray.json
+      - name: Assert all skipped gracefully
+        env:
+          O1: ${{ steps.truncated.outcome }}
+          O2: ${{ steps.noresult.outcome }}
+          O3: ${{ steps.notarray.outcome }}
+        run: |
+          echo "outcomes: $O1 $O2 $O3"
+          for o in "$O1" "$O2" "$O3"; do
+            [ "$o" = "success" ] || { echo "FAIL: expected success"; exit 1; }
+          done
+          [ ! -f /tmp/claude_usage.json ] || { echo "FAIL: payload should not be written"; cat /tmp/claude_usage.json; exit 1; }
+          [ ! -f /tmp/fake-aws-args ] || { echo "FAIL: aws should not be called"; exit 1; }
+          echo "PASS"

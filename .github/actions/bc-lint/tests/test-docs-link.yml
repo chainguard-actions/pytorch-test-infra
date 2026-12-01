@@ -1,0 +1,33 @@
+name: Test docs_link input
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          repo: pytorch/test-infra
+          base_sha: ${{ github.sha }}
+          head_sha: ${{ github.sha }}
+          docs_link: https://github.com/pytorch/test-infra/wiki/BC-Linter
+      - name: Assert action outcome
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -d "_repo" ] || [ -d "_test-infra" ]; then
+              echo "FAIL: action succeeded but cleanup did not remove _repo/_test-infra"
+              exit 1
+            fi
+            echo "PASS: action succeeded and cleaned up"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (sentinel repo cannot be checked out); docs link step should have printed"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

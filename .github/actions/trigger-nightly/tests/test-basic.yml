@@ -1,0 +1,62 @@
+name: Test nightly commit from main
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create local bare remote with main and nightly branches
+        run: |
+          set -euo pipefail
+          REMOTE=/tmp/nightly-remote-basic.git
+          SEED=/tmp/nightly-seed-basic
+          rm -rf "$REMOTE" "$SEED"
+          git init --bare "$REMOTE"
+          git init "$SEED"
+          cd "$SEED"
+          G="git -c user.email=seed@example.com -c user.name=seed"
+          git checkout -b main
+          echo "main content" > file.txt
+          $G add file.txt
+          $G commit -m "main commit"
+          git checkout --orphan nightly
+          git rm -rf --cached . >/dev/null
+          echo "old nightly" > file.txt
+          $G add file.txt
+          $G commit -m "old nightly"
+          git push "$REMOTE" main nightly
+          echo "OLD_NIGHTLY=$(git rev-parse nightly)" >> "$GITHUB_ENV"
+          echo "MAIN_SHA=$(git rev-parse main)" >> "$GITHUB_ENV"
+          echo "MAIN_TREE=$(git rev-parse 'main^{tree}')" >> "$GITHUB_ENV"
+          # Redirect the fake GitHub repo URL to the local bare remote
+          git config --global url."file://$REMOTE".insteadOf "https://github.com/test-owner/test-repo"
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+          repository: test-owner/test-repo
+          ref: main
+          path: nightly-checkout
+      - name: Assert checkout happened in the subdirectory
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/nightly-checkout/file.txt" ]; then
+            echo "FAIL: checkout file missing"
+            exit 1
+          fi
+          echo "PASS: checkout present"
+      - name: Assert nightly branch updated correctly
+        run: |
+          set -euo pipefail
+          cd /tmp/nightly-remote-basic.git
+          NEW=$(git rev-parse nightly)
+          PARENT=$(git rev-parse "nightly^")
+          TREE=$(git rev-parse "nightly^{tree}")
+          MSG=$(git log -1 --format=%s nightly)
+          echo "new=$NEW parent=$PARENT tree=$TREE msg=$MSG"
+          if [ "$NEW" = "$OLD_NIGHTLY" ]; then echo "FAIL: nightly not updated"; exit 1; fi
+          if [ "$PARENT" != "$OLD_NIGHTLY" ]; then echo "FAIL: parent should be old nightly"; exit 1; fi
+          if [ "$TREE" != "$MAIN_TREE" ]; then echo "FAIL: tree should match main"; exit 1; fi
+          EXPECTED="$(date +%Y-%m-%d) nightly release (${MAIN_SHA})"
+          if [ "$MSG" != "$EXPECTED" ]; then echo "FAIL: expected message '$EXPECTED'"; exit 1; fi
+          echo "PASS"

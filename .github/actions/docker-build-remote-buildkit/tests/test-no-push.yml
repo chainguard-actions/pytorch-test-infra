@@ -1,0 +1,39 @@
+name: Test push=false omits --push
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker (no remote BuildKit under act)
+        run: |
+          rm -rf /tmp/fakedocker /tmp/fakebin
+          mkdir -p /tmp/fakedocker /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker.sh" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo ok > /tmp/fakedocker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/pytorch/img:check
+          push: 'false'
+          connect-delay: '0'
+      - name: Assert output and no --push
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "image: $ACTUAL"
+          [ "$ACTUAL" = "ghcr.io/pytorch/img:check" ] || { echo "FAIL: wrong image output"; exit 1; }
+          cat /tmp/fakedocker/args-1.txt
+          if grep -qx -- "--push" /tmp/fakedocker/args-1.txt; then
+            echo "FAIL: --push should not be passed when push=false"
+            exit 1
+          fi
+          if grep -qx -- "--load" /tmp/fakedocker/args-1.txt; then
+            echo "FAIL: --load should not be passed"
+            exit 1
+          fi
+          [ "$(tail -n1 /tmp/fakedocker/args-1.txt)" = "." ] || { echo "FAIL: context should be last arg '.'"; exit 1; }
+          echo "PASS"

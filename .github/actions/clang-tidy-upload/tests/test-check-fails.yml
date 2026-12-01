@@ -1,0 +1,45 @@
+name: Test sanity check failure stops the action
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare failing stub check_s3.py
+        run: |
+          mkdir -p tools/clang-tidy-checks
+          if [ -f tools/clang-tidy-checks/check_s3.py ]; then
+            cp tools/clang-tidy-checks/check_s3.py /tmp/check_s3.py.orig
+          fi
+          cat > tools/clang-tidy-checks/check_s3.py <<'EOF'
+          import sys
+          with open("/tmp/check_s3_calls.log", "a") as f:
+              f.write(" ".join(sys.argv[1:]) + "\n")
+          print("binary unchanged / mismatch", file=sys.stderr)
+          sys.exit(1)
+          EOF
+          rm -f /tmp/check_s3_calls.log
+          echo "fake clang-tidy" > clang-tidy
+          echo "fake clang-format" > clang-format
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          platform: linux64
+          version: "17.0.6"
+          upload-to-s3: "false"
+      - name: Assert action failed after first check
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat /tmp/check_s3_calls.log
+          [ "$OUTCOME" = "failure" ] || { echo "FAIL: expected failure"; exit 1; }
+          [ "$(wc -l < /tmp/check_s3_calls.log)" -eq 1 ] || { echo "FAIL: expected set -e to stop after first call"; exit 1; }
+          echo "PASS"
+      - name: Restore original script
+        if: always()
+        run: |
+          if [ -f /tmp/check_s3.py.orig ]; then cp /tmp/check_s3.py.orig tools/clang-tidy-checks/check_s3.py; fi
+          rm -f clang-tidy clang-format

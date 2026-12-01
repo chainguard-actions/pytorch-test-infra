@@ -1,0 +1,44 @@
+name: Test custom registry login
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock docker and aws
+        run: |
+          mkdir -p /tmp/mockbin
+          rm -f /tmp/docker-calls.log /tmp/aws-calls.log /tmp/mock-image-present /tmp/mock-pull-fail
+          cat > /tmp/mockbin/aws <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/aws-calls.log
+          echo "fake-password"
+          EOF
+          cat > /tmp/mockbin/docker <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/docker-calls.log
+          case "$1" in
+            login) pw=$(cat); echo "$pw" > /tmp/login-stdin; echo "Login Succeeded"; exit 0 ;;
+            manifest) echo '{"config":{"size":1048576},"layers":[{"size":2097152}]}'; exit 0 ;;
+            inspect) [ -f /tmp/mock-image-present ] && exit 0; exit 1 ;;
+            pull) [ -f /tmp/mock-pull-fail ] && exit 1; echo "pulled $2"; exit 0 ;;
+          esac
+          exit 0
+          EOF
+          chmod +x /tmp/mockbin/aws /tmp/mockbin/docker
+          echo "/tmp/mockbin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image: registry.example.org/team/app:1.0
+          docker-registry: registry.example.org
+      - name: Assert login used custom registry
+        run: |
+          echo "--- docker calls ---"; cat /tmp/docker-calls.log
+          echo "--- aws calls ---"; cat /tmp/aws-calls.log
+          grep -qx "login -u AWS --password-stdin registry.example.org" /tmp/docker-calls.log || { echo "FAIL: custom registry login missing"; exit 1; }
+          grep -q "ecr get-login-password --region us-east-1" /tmp/aws-calls.log || { echo "FAIL: aws ecr not called"; exit 1; }
+          [ "$(cat /tmp/login-stdin)" = "fake-password" ] || { echo "FAIL: password not piped to docker login"; exit 1; }
+          grep -qx "pull registry.example.org/team/app:1.0" /tmp/docker-calls.log || { echo "FAIL: pull not called"; exit 1; }
+          echo "PASS"

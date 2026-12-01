@@ -1,0 +1,37 @@
+name: Test linux matrix export (no quotes)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Stage export script where the action expects it
+        run: |
+          mkdir -p test-infra/.github/scripts
+          cp tests/fixtures/export_matrix_variables.py test-infra/.github/scripts/export_matrix_variables.py
+          rm -f "${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+      - id: action
+        uses: .
+        with:
+          binary-matrix: '{"python_version": "3.10", "gpu_arch_type": "cuda", "desired_cuda": "cu121"}'
+          target-os: linux
+      - name: Assert matrix JSON written and env file generated without quotes
+        run: |
+          echo "--- matrix_to_export.json"
+          cat "${RUNNER_TEMP}/matrix_to_export.json" || { echo "FAIL: matrix json missing"; exit 1; }
+          grep -q '"python_version": "3.10"' "${RUNNER_TEMP}/matrix_to_export.json" || { echo "FAIL: matrix json content wrong"; exit 1; }
+          ENV_FILE="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          echo "--- $ENV_FILE"
+          cat "$ENV_FILE" || { echo "FAIL: env file missing"; exit 1; }
+          for line in 'PYTHON_VERSION=3.10' 'GPU_ARCH_TYPE=cuda' 'DESIRED_CUDA=cu121'; do
+            if ! grep -qxF "$line" "$ENV_FILE"; then
+              echo "FAIL: expected line '$line'"
+              exit 1
+            fi
+          done
+          if grep -q '"' "$ENV_FILE"; then
+            echo "FAIL: linux output should not have quotes"
+            exit 1
+          fi
+          echo "PASS"

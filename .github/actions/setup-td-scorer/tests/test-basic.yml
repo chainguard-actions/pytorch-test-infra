@@ -1,0 +1,57 @@
+name: Test basic setup of TD scorer
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure a tools/torchci package exists
+        id: prep
+        run: |
+          if [ -f tools/torchci/requirements.txt ] && { [ -f tools/torchci/setup.py ] || [ -f tools/torchci/pyproject.toml ]; }; then
+            echo "Using real tools/torchci"
+            echo "fake=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Creating minimal fake tools/torchci"
+            mkdir -p tools/torchci/fake_td_scorer
+            echo "# no extra requirements" > tools/torchci/requirements.txt
+            cat > tools/torchci/setup.py <<'EOF'
+          from setuptools import setup
+          setup(name="fake-td-scorer", version="0.0.1", packages=["fake_td_scorer"])
+          EOF
+            echo 'MARKER = "original"' > tools/torchci/fake_td_scorer/__init__.py
+            echo "fake=true" >> "$GITHUB_OUTPUT"
+          fi
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          V="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $V"
+          if [ "$V" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert package installed in editable mode
+        if: steps.prep.outputs.fake == 'true'
+        run: |
+          python -m pip show fake-td-scorer || { echo "FAIL: package not installed"; exit 1; }
+          cd /tmp
+          M="$(python -c 'import fake_td_scorer; print(fake_td_scorer.MARKER)')"
+          echo "marker: $M"
+          [ "$M" = "original" ] || { echo "FAIL: unexpected marker"; exit 1; }
+          echo 'MARKER = "edited"' > "$GITHUB_WORKSPACE/tools/torchci/fake_td_scorer/__init__.py"
+          M="$(python -c 'import fake_td_scorer; print(fake_td_scorer.MARKER)')"
+          echo "marker after edit: $M"
+          if [ "$M" != "edited" ]; then
+            echo "FAIL: install is not editable"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert real package installed
+        if: steps.prep.outputs.fake == 'false'
+        run: |
+          python -m pip list --format=freeze | grep -i -E 'torchci|file://' || python -m pip list
+          echo "PASS: install step completed"

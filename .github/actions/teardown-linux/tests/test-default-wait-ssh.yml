@@ -1,0 +1,42 @@
+name: Test default (waits for ssh sessions, none active)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker and who on PATH
+        run: |
+          mkdir -p /tmp/fakebin
+          rm -f /tmp/docker-calls.log /tmp/who-calls.log
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/docker-calls.log
+          case "$1" in
+            ps) echo "abc123" ;;
+          esac
+          exit 0
+          EOF
+          cat > /tmp/fakebin/who <<'EOF'
+          #!/bin/bash
+          echo "called" >> /tmp/who-calls.log
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/docker /tmp/fakebin/who
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert ssh check ran and docker cleaned up
+        run: |
+          [ -f /tmp/who-calls.log ] || { echo "FAIL: who was not called (ssh wait step skipped)"; exit 1; }
+          COUNT=$(wc -l < /tmp/who-calls.log)
+          echo "who calls: $COUNT"
+          if [ "$COUNT" -ne 1 ]; then
+            echo "FAIL: expected exactly one who call (no sessions -> break immediately)"
+            exit 1
+          fi
+          cat /tmp/docker-calls.log
+          grep -qx "stop abc123" /tmp/docker-calls.log || { echo "FAIL: docker stop not called"; exit 1; }
+          grep -qx "system prune -af" /tmp/docker-calls.log || { echo "FAIL: prune not called"; exit 1; }
+          echo "PASS"

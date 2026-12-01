@@ -1,0 +1,43 @@
+name: Test pull when image is missing locally
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock docker and aws
+        run: |
+          mkdir -p /tmp/mockbin
+          rm -f /tmp/docker-calls.log /tmp/aws-calls.log /tmp/mock-image-present /tmp/mock-pull-fail
+          cat > /tmp/mockbin/aws <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/aws-calls.log
+          echo "fake-password"
+          EOF
+          cat > /tmp/mockbin/docker <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/docker-calls.log
+          case "$1" in
+            login) cat >/dev/null; echo "Login Succeeded"; exit 0 ;;
+            manifest) echo '{"config":{"size":1048576},"layers":[{"size":2097152},{"size":1048576}]}'; exit 0 ;;
+            inspect) [ -f /tmp/mock-image-present ] && exit 0; exit 1 ;;
+            pull) [ -f /tmp/mock-pull-fail ] && exit 1; echo "pulled $2"; exit 0 ;;
+          esac
+          exit 0
+          EOF
+          chmod +x /tmp/mockbin/aws /tmp/mockbin/docker
+          echo "/tmp/mockbin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image: example.com/my/image:latest
+      - name: Assert docker pull was called
+        run: |
+          echo "--- docker calls ---"; cat /tmp/docker-calls.log
+          grep -qx "pull example.com/my/image:latest" /tmp/docker-calls.log || { echo "FAIL: pull not called"; exit 1; }
+          grep -q "^inspect --type=image example.com/my/image:latest" /tmp/docker-calls.log || { echo "FAIL: inspect not called"; exit 1; }
+          grep -q "^manifest inspect example.com/my/image:latest" /tmp/docker-calls.log || { echo "FAIL: manifest inspect not called"; exit 1; }
+          grep -q "^login -u AWS --password-stdin 308535385114.dkr.ecr.us-east-1.amazonaws.com" /tmp/docker-calls.log || { echo "FAIL: default registry login missing"; exit 1; }
+          [ "$(grep -c '^pull' /tmp/docker-calls.log)" = "1" ] || { echo "FAIL: expected exactly one pull"; exit 1; }
+          echo "PASS"

@@ -1,0 +1,32 @@
+name: Test is_windows enabled (no strict mode)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare env file and script
+        run: |
+          ENVF="$RUNNER_TEMP/build_env.sh"
+          printf 'export CONDA_RUN=""\n' > "$ENVF"
+          echo "BUILD_ENV_FILE=$ENVF" >> "$GITHUB_ENV"
+          echo "CONDA_RUN=" >> "$GITHUB_ENV"
+          mkdir -p act-test-scripts
+          cat > act-test-scripts/win.sh <<'EOF'
+          echo "windows-mode" > "$GITHUB_WORKSPACE/act-win-marker.txt"
+          EOF
+      - id: action
+        uses: .
+        with:
+          script: act-test-scripts/win.sh
+          is_windows: enabled
+      - name: Assert script ran
+        run: |
+          ACTUAL="$(cat "$GITHUB_WORKSPACE/act-win-marker.txt" 2>/dev/null || true)"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "windows-mode" ]; then
+            echo "FAIL: expected 'windows-mode'"
+            exit 1
+          fi
+          echo "PASS"

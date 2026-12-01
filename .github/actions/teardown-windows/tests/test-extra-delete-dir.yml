@@ -1,0 +1,57 @@
+name: Test teardown with extra-delete-dir input
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide a powershell shell on the Linux runner
+        run: |
+          set -e
+          if ! command -v pwsh >/dev/null 2>&1; then
+            case "$(uname -m)" in
+              aarch64|arm64) ARCH=arm64 ;;
+              *) ARCH=x64 ;;
+            esac
+            VER=7.4.6
+            curl -sSfL -o /tmp/pwsh.tar.gz \
+              "https://github.com/PowerShell/PowerShell/releases/download/v${VER}/powershell-${VER}-linux-${ARCH}.tar.gz"
+            mkdir -p /tmp/pwsh-install
+            tar -xzf /tmp/pwsh.tar.gz -C /tmp/pwsh-install
+            chmod +x /tmp/pwsh-install/pwsh
+            mkdir -p /tmp/shimbin
+            ln -sf /tmp/pwsh-install/pwsh /tmp/shimbin/pwsh
+            echo "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1" >> "$GITHUB_ENV"
+          fi
+          mkdir -p /tmp/shimbin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/powershell-shim.sh" /tmp/shimbin/powershell
+          chmod +x /tmp/shimbin/powershell
+          rm -f /tmp/powershell-shim.log /tmp/powershell-shim-script-*.ps1
+          echo "/tmp/shimbin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/extra-dir"
+          echo keep > "$RUNNER_TEMP/extra-dir/file.txt"
+      - id: action
+        uses: .
+        with:
+          extra-delete-dir: ${{ runner.temp }}/extra-dir
+      - name: Assert teardown completed with the input set
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat /tmp/powershell-shim.log || true
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          COUNT=$(grep -c '^powershell ' /tmp/powershell-shim.log)
+          if [ "$COUNT" -ne 2 ]; then
+            echo "FAIL: expected 2 powershell invocations, got $COUNT"
+            exit 1
+          fi
+          if grep -q '^rc=[^0]' /tmp/powershell-shim.log; then
+            echo "FAIL: a powershell step returned non-zero"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,35 @@
+name: Test connection-phase failure is retried
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker (no remote BuildKit under act)
+        run: |
+          rm -rf /tmp/fakedocker /tmp/fakebin
+          mkdir -p /tmp/fakedocker /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker.sh" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo coldonce > /tmp/fakedocker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/pytorch/img:retry
+          connect-attempts: '3'
+          connect-delay: '0'
+      - name: Assert build retried and succeeded
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+        run: |
+          echo "image: $IMAGE"
+          [ "$IMAGE" = "ghcr.io/pytorch/img:retry" ] || { echo "FAIL: wrong image output"; exit 1; }
+          count=$(cat /tmp/fakedocker/count)
+          echo "build attempts: $count"
+          if [ "$count" != "2" ]; then
+            echo "FAIL: expected 2 attempts (1 cold failure + 1 success)"
+            exit 1
+          fi
+          echo "PASS"

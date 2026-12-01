@@ -1,0 +1,37 @@
+name: Test custom low minimum passes
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake df reporting 2GB free on /
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/df" <<'EOF'
+          #!/bin/sh
+          if [ "$1" = "-k" ]; then
+            echo "Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on"
+            echo "/dev/disk1s1 488245288 486148136 2097152 99% 1 2 0% /"
+          else
+            echo "Filesystem Size Used Avail Capacity iused ifree %iused Mounted on"
+            echo "/dev/disk1s1 465Gi 463Gi 2Gi 99% 1 2 0% /"
+          fi
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/df"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          minimum-available-space-in-gb: 1
+      - name: Assert success
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success (2GB free >= 1GB minimum)"
+            exit 1
+          fi
+          echo "PASS"

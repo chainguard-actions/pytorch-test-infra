@@ -1,0 +1,68 @@
+name: Test nightly commit from a non-default ref
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create local bare remote with main, release and nightly branches
+        run: |
+          set -euo pipefail
+          REMOTE=/tmp/nightly-remote-feature.git
+          SEED=/tmp/nightly-seed-feature
+          rm -rf "$REMOTE" "$SEED"
+          git init --bare "$REMOTE"
+          git init "$SEED"
+          cd "$SEED"
+          G="git -c user.email=seed@example.com -c user.name=seed"
+          git checkout -b main
+          echo "main content" > file.txt
+          $G add file.txt
+          $G commit -m "main commit"
+          git checkout -b release-branch
+          echo "release content" > release.txt
+          $G add release.txt
+          $G commit -m "release commit"
+          git checkout --orphan nightly
+          git rm -rf --cached . >/dev/null
+          rm -f release.txt
+          echo "old nightly" > file.txt
+          $G add file.txt
+          $G commit -m "old nightly"
+          git push "$REMOTE" main release-branch nightly
+          echo "OLD_NIGHTLY=$(git rev-parse nightly)" >> "$GITHUB_ENV"
+          echo "REL_SHA=$(git rev-parse release-branch)" >> "$GITHUB_ENV"
+          echo "REL_TREE=$(git rev-parse 'release-branch^{tree}')" >> "$GITHUB_ENV"
+          echo "MAIN_TREE=$(git rev-parse 'main^{tree}')" >> "$GITHUB_ENV"
+          git config --global url."file://$REMOTE".insteadOf "https://github.com/test-owner/feature-repo"
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+          repository: test-owner/feature-repo
+          ref: release-branch
+          path: feature-checkout
+      - name: Assert release branch was checked out
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/feature-checkout/release.txt" ]; then
+            echo "FAIL: release.txt missing from checkout"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert nightly built from release branch
+        run: |
+          set -euo pipefail
+          cd /tmp/nightly-remote-feature.git
+          PARENT=$(git rev-parse "nightly^")
+          TREE=$(git rev-parse "nightly^{tree}")
+          MSG=$(git log -1 --format=%s nightly)
+          echo "parent=$PARENT tree=$TREE msg=$MSG"
+          if [ "$PARENT" != "$OLD_NIGHTLY" ]; then echo "FAIL: parent should be old nightly"; exit 1; fi
+          if [ "$TREE" != "$REL_TREE" ]; then echo "FAIL: tree should match release-branch"; exit 1; fi
+          if [ "$TREE" = "$MAIN_TREE" ]; then echo "FAIL: tree unexpectedly matches main"; exit 1; fi
+          case "$MSG" in
+            *"nightly release (${REL_SHA})") ;;
+            *) echo "FAIL: message should reference release sha"; exit 1 ;;
+          esac
+          echo "PASS"

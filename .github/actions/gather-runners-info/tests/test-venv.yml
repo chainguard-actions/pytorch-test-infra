@@ -1,0 +1,51 @@
+name: Test with venv input
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create virtual environment
+        run: |
+          python3 -m venv /tmp/test-venv || {
+            echo "venv module unavailable, creating a fake activate script"
+            mkdir -p /tmp/test-venv/bin
+          }
+          # Append a marker so we can verify the activate script was sourced
+          echo 'echo "VENV_SOURCED=yes" >> "$GITHUB_ENV"' >> /tmp/test-venv/bin/activate
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          venv: /tmp/test-venv/bin/activate
+      - name: Assert device detected and venv sourced
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          RESULT: ${{ steps.action.outputs.runners-info }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "DEVICE_NAME: ${DEVICE_NAME:-<unset>}"
+          echo "DEVICE_TYPE: ${DEVICE_TYPE:-<unset>}"
+          echo "VENV_SOURCED: ${VENV_SOURCED:-<unset>}"
+          echo "result: $RESULT"
+          if [ -z "${DEVICE_NAME:-}" ] || [ -z "${DEVICE_TYPE:-}" ]; then
+            echo "FAIL: device name/type not exported"
+            exit 1
+          fi
+          if [ "${VENV_SOURCED:-}" != "yes" ]; then
+            echo "FAIL: venv activate script was not sourced"
+            exit 1
+          fi
+          if [ "$OUTCOME" = "success" ]; then
+            if ! printf '%s' "$RESULT" | python3 -c 'import json,sys; json.load(sys.stdin)'; then
+              echo "FAIL: runners-info is not valid JSON"
+              exit 1
+            fi
+            echo "PASS: valid JSON runners-info"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: venv sourced; gather script step failed gracefully"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

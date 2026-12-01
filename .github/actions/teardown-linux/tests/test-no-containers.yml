@@ -1,0 +1,37 @@
+name: Test no running containers (docker stop fails, ignored)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker on PATH
+        run: |
+          mkdir -p /tmp/fakebin
+          rm -f /tmp/docker-calls.log
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/docker-calls.log
+          case "$1" in
+            ps) exit 0 ;;
+            stop) echo "requires at least 1 argument" >&2; exit 1 ;;
+          esac
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/docker
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          skip-wait-ssh: "1"
+      - name: Assert action succeeded and prune still ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat /tmp/docker-calls.log
+          [ "$OUTCOME" = "success" ] || { echo "FAIL: expected success"; exit 1; }
+          grep -qx "stop" /tmp/docker-calls.log || { echo "FAIL: docker stop not attempted"; exit 1; }
+          grep -qx "system prune -af" /tmp/docker-calls.log || { echo "FAIL: prune not called"; exit 1; }
+          echo "PASS"

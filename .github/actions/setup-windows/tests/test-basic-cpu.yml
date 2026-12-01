@@ -1,0 +1,77 @@
+name: Test basic usage (cpu)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install Windows tool shims (powershell, cygpath) and fast-fail EC2 metadata curl
+        run: |
+          set -eu
+          SHIM_DIR="$RUNNER_TEMP/win-shims"
+          mkdir -p "$SHIM_DIR"
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+          cat > "$SHIM_DIR/powershell" <<EOF
+          #!/bin/sh
+          echo "powershell \$*" >> "$RUNNER_TEMP/powershell-calls.log"
+          exit 0
+          EOF
+          cat > "$SHIM_DIR/cygpath" <<'EOF'
+          #!/bin/sh
+          for a in "$@"; do last="$a"; done
+          echo "$last"
+          EOF
+          cat > "$SHIM_DIR/curl" <<EOF
+          #!/bin/sh
+          case "\$*" in
+            *169.254.169.254*) exit 22 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+          chmod +x "$SHIM_DIR/powershell" "$SHIM_DIR/cygpath" "$SHIM_DIR/curl"
+          rm -f "$RUNNER_TEMP/powershell-calls.log"
+          echo "$SHIM_DIR" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: cpu
+      - name: Assert environment variables exported
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR:-}"
+          echo "RUNNER_TEST_RESULTS_DIR=${RUNNER_TEST_RESULTS_DIR:-}"
+          if [ "${RUNNER_ARTIFACT_DIR:-}" != "${RUNNER_TEMP}/artifacts" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR expected '${RUNNER_TEMP}/artifacts'"
+            exit 1
+          fi
+          if [ "${RUNNER_TEST_RESULTS_DIR:-}" != "${RUNNER_TEMP}/test-results" ]; then
+            echo "FAIL: RUNNER_TEST_RESULTS_DIR expected '${RUNNER_TEMP}/test-results'"
+            exit 1
+          fi
+          if [ ! -d "$RUNNER_ARTIFACT_DIR" ] || [ ! -d "$RUNNER_TEST_RESULTS_DIR" ]; then
+            echo "FAIL: directories were not created"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert git global config
+        run: |
+          for kv in core.longpaths=true core.symlinks=true core.fsmonitor=false; do
+            key="${kv%%=*}"; want="${kv#*=}"
+            got="$(git config --global --get "$key" || true)"
+            echo "$key: $got"
+            if [ "$got" != "$want" ]; then
+              echo "FAIL: expected $key=$want"
+              exit 1
+            fi
+          done
+          echo "PASS"
+      - name: Assert powershell steps were invoked
+        run: |
+          cat "$RUNNER_TEMP/powershell-calls.log" || true
+          n="$(wc -l < "$RUNNER_TEMP/powershell-calls.log" 2>/dev/null || echo 0)"
+          echo "powershell invocations: $n"
+          if [ "$n" -lt 2 ]; then
+            echo "FAIL: expected 2 powershell step invocations"
+            exit 1
+          fi
+          echo "PASS"

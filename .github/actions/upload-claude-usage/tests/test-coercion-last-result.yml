@@ -1,0 +1,49 @@
+name: Test last result wins and fields are coerced defensively
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI and metrics file
+        run: |
+          rm -f /tmp/claude_usage.json /tmp/fake-aws-args
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          printf '#!/bin/sh\necho "$@" > /tmp/fake-aws-args\n' > "$RUNNER_TEMP/fakebin/aws"
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          cat > "$RUNNER_TEMP/claude.json" <<'EOF'
+          [
+            {"type":"result","duration_ms":1,"num_turns":1,"modelUsage":{"old-model":{}}},
+            "a string entry",
+            {"type":"result","duration_ms":"777","num_turns":"abc","usage":{"input_tokens":"42"},"modelUsage":"bogus"}
+          ]
+          EOF
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/claude.json
+      - name: Assert payload
+        run: |
+          test -f /tmp/claude_usage.json || { echo "FAIL: payload not written"; exit 1; }
+          cat /tmp/claude_usage.json
+          check() {
+            actual=$(jq -r "$1" /tmp/claude_usage.json)
+            echo "$1 => $actual"
+            if [ "$actual" != "$2" ]; then echo "FAIL: expected $2"; exit 1; fi
+          }
+          check '.duration_ms' 777
+          check '.num_turns' 0
+          check '.total_cost_usd' 0
+          check '.input_tokens' 42
+          check '.output_tokens' 0
+          check '.cache_read_input_tokens' 0
+          check '.cache_creation_input_tokens' 0
+          check '.model' ''
+          test -f /tmp/fake-aws-args || { echo "FAIL: aws not called"; exit 1; }
+          case "$(cat /tmp/fake-aws-args)" in
+            "s3 cp /tmp/claude_usage.json s3://ossci-raw-job-status/claude_code_usage/"*) ;;
+            *) echo "FAIL: default bucket/prefix not used: $(cat /tmp/fake-aws-args)"; exit 1 ;;
+          esac
+          echo "PASS"

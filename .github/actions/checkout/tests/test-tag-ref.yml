@@ -1,0 +1,36 @@
+name: Test checkout of a tag ref
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: v4.0.0
+          path: tag-target
+      - name: Assert tag checked out
+        env:
+          COMMIT: ${{ steps.action.outputs.commit }}
+        run: |
+          cd "$GITHUB_WORKSPACE/tag-target"
+          HEAD_SHA="$(git rev-parse HEAD)"
+          echo "HEAD: $HEAD_SHA commit output: $COMMIT"
+          if [ ! -f package.json ]; then
+            echo "FAIL: package.json missing"
+            exit 1
+          fi
+          VERSION="$(grep -m1 '"version"' package.json)"
+          echo "version line: $VERSION"
+          if ! echo "$VERSION" | grep -q '"4.0.0"'; then
+            echo "FAIL: expected package.json version 4.0.0"
+            exit 1
+          fi
+          if [ "$COMMIT" != "$HEAD_SHA" ]; then
+            echo "FAIL: commit output does not match HEAD"
+            exit 1
+          fi
+          echo "PASS"
