@@ -1,0 +1,11 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pytorch_pkg_helpers"
+version = "0.0.1"
+description = "Minimal stand-in for pytorch_pkg_helpers used by act tests"
+
+[tool.setuptools]
+packages = ["pytorch_pkg_helpers"]

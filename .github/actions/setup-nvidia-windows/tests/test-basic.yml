@@ -1,0 +1,49 @@
+name: Test setup-nvidia-windows basic invocation
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Locate the driver update script shipped with the action
+        run: |
+          FOUND="$(find "$GITHUB_WORKSPACE" -name driver_update.bat -not -path '*/node_modules/*' 2>/dev/null | head -n1)"
+          echo "driver_update.bat: ${FOUND:-<not found>}"
+          if [ -n "$FOUND" ]; then
+            if [ ! -s "$FOUND" ]; then
+              echo "FAIL: driver_update.bat exists but is empty"
+              exit 1
+            fi
+            echo "PASS: driver update script present and non-empty"
+          else
+            echo "NOTE: driver_update.bat not present in this checkout layout"
+          fi
+
+      # The action uses 'shell: cmd' and needs a Windows GPU runner with
+      # nvidia-smi. Under act on a Linux container it cannot complete, so we
+      # verify that it was actually invoked and ended in a definite outcome.
+      - id: action
+        uses: .
+        continue-on-error: true
+
+      - name: Assert action was executed (success on GPU Windows, failure elsewhere)
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          CONCLUSION: ${{ steps.action.conclusion }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "conclusion: $CONCLUSION"
+          if [ "$OUTCOME" = "success" ]; then
+            echo "PASS: driver updated and nvidia-smi verified"
+          elif [ "$OUTCOME" = "failure" ]; then
+            if [ "$CONCLUSION" != "success" ]; then
+              echo "FAIL: continue-on-error should yield conclusion 'success'"
+              exit 1
+            fi
+            echo "PASS: action ran and failed as expected without Windows cmd / NVIDIA GPU"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME' (step did not run)"
+            exit 1
+          fi

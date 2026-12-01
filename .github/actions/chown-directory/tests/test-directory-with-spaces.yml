@@ -1,0 +1,46 @@
+name: Test directory path containing spaces is passed as a single argument
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker that records its arguments
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/docker" <<'EOF'
+          #!/bin/bash
+          : > "$RUNNER_TEMP/docker-args.txt"
+          for a in "$@"; do printf '%s\n' "$a" >> "$RUNNER_TEMP/docker-args.txt"; done
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/dir with spaces"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ runner.temp }}/dir with spaces
+          ALPINE_IMAGE: alpine
+      - name: Assert path kept as a single argument
+        env:
+          TARGET: ${{ runner.temp }}/dir with spaces
+        run: |
+          echo "recorded args:"; cat "$RUNNER_TEMP/docker-args.txt"
+          count="$(wc -l < "$RUNNER_TEMP/docker-args.txt" | tr -d ' ')"
+          echo "arg count: $count"
+          # run --rm -v VOL -w /v IMAGE chown -R UID:GID .  => 11 args
+          if [ "$count" != "11" ]; then
+            echo "FAIL: expected 11 args"
+            exit 1
+          fi
+          if ! grep -qxF "${TARGET}:/v" "$RUNNER_TEMP/docker-args.txt"; then
+            echo "FAIL: volume arg '${TARGET}:/v' not found as a single argument"
+            exit 1
+          fi
+          if ! grep -qxF "$(id -u):$(id -g)" "$RUNNER_TEMP/docker-args.txt"; then
+            echo "FAIL: uid:gid arg not found"
+            exit 1
+          fi
+          echo "PASS"

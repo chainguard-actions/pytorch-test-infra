@@ -1,0 +1,36 @@
+name: Test script run in repository subdirectory
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare subdirectory, build env and relative script
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/work-repo"
+          cat > "$RUNNER_TEMP/build_env_sub.sh" <<'EOF'
+          export CONDA_RUN=""
+          EOF
+          cat > "$GITHUB_WORKSPACE/work-repo/run.sh" <<'EOF'
+          pwd > "$RUNNER_TEMP/subdir-pwd.txt"
+          EOF
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/build_env_sub.sh" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          repository: work-repo
+          script: run.sh
+      - name: Assert script ran inside the repository directory
+        run: |
+          f="$RUNNER_TEMP/subdir-pwd.txt"
+          if [ ! -f "$f" ]; then
+            echo "FAIL: script did not run"
+            exit 1
+          fi
+          ACTUAL="$(cat "$f")"
+          echo "actual: $ACTUAL"
+          case "$ACTUAL" in
+            */work-repo) echo "PASS" ;;
+            *) echo "FAIL: expected working dir ending in /work-repo"; exit 1 ;;
+          esac

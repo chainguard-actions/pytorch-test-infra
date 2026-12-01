@@ -1,0 +1,49 @@
+name: Test waiting for ssh sessions to drain
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker and draining who shims
+        run: |
+          set -eu
+          BIN="$RUNNER_TEMP/fakebin"
+          mkdir -p "$BIN"
+          rm -f /tmp/fake-docker.log /tmp/fake-who.log
+          : > /tmp/fake-docker-ps
+          cat > "$BIN/docker" <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/fake-docker.log
+          case "$1" in
+            ps) cat /tmp/fake-docker-ps 2>/dev/null ;;
+            stop) [ $# -ge 2 ] || exit 1 ;;
+          esac
+          exit 0
+          EOF
+          # Reports an ssh session on the first call, none afterwards
+          cat > "$BIN/who" <<'EOF'
+          #!/bin/bash
+          echo "called" >> /tmp/fake-who.log
+          if [ "$(wc -l < /tmp/fake-who.log)" -le 1 ]; then
+            echo "someuser pts/0 2024-01-01 00:00 (1.2.3.4)"
+          fi
+          EOF
+          chmod +x "$BIN/docker" "$BIN/who"
+          echo "$BIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          skip-wait-ssh: ""
+      - name: Assert runner waited until session drained
+        run: |
+          N=$(wc -l < /tmp/fake-who.log)
+          echo "who calls: $N"
+          if [ "$N" -ne 2 ]; then
+            echo "FAIL: expected 2 who calls (one with session, one drained)"
+            exit 1
+          fi
+          grep -qx "system prune -af" /tmp/fake-docker.log || { echo "FAIL: prune not called"; exit 1; }
+          echo "PASS"

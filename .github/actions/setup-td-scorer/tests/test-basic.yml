@@ -1,0 +1,44 @@
+name: Test basic TD scorer setup
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure tools/torchci exists (create minimal package only if missing)
+        run: |
+          if [ -f tools/torchci/requirements.txt ] && { [ -f tools/torchci/setup.py ] || [ -f tools/torchci/pyproject.toml ]; }; then
+            echo "Using real tools/torchci from the repository"
+            exit 0
+          fi
+          echo "tools/torchci missing; creating a minimal package"
+          mkdir -p tools/torchci/torchci
+          echo "# minimal test requirements" > tools/torchci/requirements.txt
+          cat > tools/torchci/torchci/__init__.py <<'EOF'
+          MARKER = "td-scorer-test"
+          EOF
+          cat > tools/torchci/setup.py <<'EOF'
+          from setuptools import setup, find_packages
+          setup(name="torchci", version="0.0.1", packages=find_packages())
+          EOF
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          v="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $v"
+          if [ "$v" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert tools/torchci installed in editable mode
+        run: |
+          python -m pip list -e -v || true
+          out="$(python -m pip list -e -v 2>/dev/null)"
+          if ! echo "$out" | grep -q "tools/torchci"; then
+            echo "FAIL: no editable install pointing to tools/torchci"
+            exit 1
+          fi
+          echo "PASS"

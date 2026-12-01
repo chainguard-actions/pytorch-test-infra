@@ -1,0 +1,35 @@
+#!/bin/bash
+# Fake docker CLI: records every invocation and simulates behavior via env vars.
+#   FAKE_IMAGE_PRESENT=true -> "docker inspect" succeeds (image already local)
+#   FAKE_PULL_FAIL=true     -> "docker pull" always fails
+LOG="${FAKE_DOCKER_LOG:-/tmp/fake-docker-calls.log}"
+echo "docker $*" >> "$LOG"
+case "$1" in
+  login)
+    pw="$(cat)"
+    echo "login-password: $pw" >> "$LOG"
+    echo "Login Succeeded"
+    exit 0
+    ;;
+  manifest)
+    echo '{"layers":[{"size":1048576},{"size":2097152}],"config":{"size":1048576}}'
+    exit 0
+    ;;
+  inspect)
+    if [ "${FAKE_IMAGE_PRESENT:-false}" = "true" ]; then
+      echo '[{"Id":"sha256:fake"}]'
+      exit 0
+    fi
+    echo "Error: No such image" >&2
+    exit 1
+    ;;
+  pull)
+    if [ "${FAKE_PULL_FAIL:-false}" = "true" ]; then
+      echo "Error: pull access denied" >&2
+      exit 1
+    fi
+    echo "Pulled $2"
+    exit 0
+    ;;
+esac
+exit 0

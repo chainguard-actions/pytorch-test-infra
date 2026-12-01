@@ -1,0 +1,65 @@
+name: Test binary build setup with tag ref and short python version
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      REPOSITORY: actions/checkout
+      REF: v4
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide pkg-helpers at the path the action expects
+        run: |
+          set -euxo pipefail
+          rm -rf "$GITHUB_WORKSPACE/test-infra"
+          mkdir -p "$GITHUB_WORKSPACE/test-infra/tools"
+          cp -r "$GITHUB_WORKSPACE/tests/fixtures/pkg-helpers" "$GITHUB_WORKSPACE/test-infra/tools/pkg-helpers"
+      - name: Pre-populate repository dir with a stale file (should be removed)
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/actions/checkout"
+          echo stale > "$GITHUB_WORKSPACE/actions/checkout/STALE_MARKER"
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: v4
+          submodules: "false"
+          setup-miniconda: "true"
+          python-version: "3.12"
+          cuda-version: cu126
+          arch: aarch64
+      - name: Assert stale dir removed and tag checked out
+        run: |
+          if [ -f "$GITHUB_WORKSPACE/actions/checkout/STALE_MARKER" ]; then
+            echo "FAIL: stale file still present; repository dir not cleaned"
+            exit 1
+          fi
+          if [ ! -f "$GITHUB_WORKSPACE/actions/checkout/action.yml" ]; then
+            echo "FAIL: repository not checked out"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert ARTIFACT_NAME
+        run: |
+          echo "actual: ${ARTIFACT_NAME:-}"
+          if [ "${ARTIFACT_NAME:-}" != "actions_checkout_v4_3.12_cu126_aarch64" ]; then
+            echo "FAIL: expected 'actions_checkout_v4_3.12_cu126_aarch64'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert conda build environment has python 3.12
+        shell: bash -l {0}
+        run: |
+          echo "CONDA_RUN: ${CONDA_RUN:-}"
+          if [ -z "${CONDA_ENV:-}" ] || [ ! -d "$CONDA_ENV" ]; then
+            echo "FAIL: CONDA_ENV missing"
+            exit 1
+          fi
+          PYV=$(${CONDA_RUN} python -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+          echo "python in env: $PYV"
+          if [ "$PYV" != "3.12" ]; then
+            echo "FAIL: expected python 3.12"
+            exit 1
+          fi
+          echo "PASS"

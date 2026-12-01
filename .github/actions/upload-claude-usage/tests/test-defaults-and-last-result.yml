@@ -1,0 +1,61 @@
+name: Test missing fields default to zero and last result wins
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI and create metrics file
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/aws" <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/fake-aws-calls.log
+          if [ "$1" = "s3" ] && [ "$2" = "cp" ]; then
+            cp "$3" /tmp/fake-aws-uploaded.json
+            echo "$4" > /tmp/fake-aws-dest.txt
+          fi
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f /tmp/fake-aws-calls.log /tmp/fake-aws-uploaded.json /tmp/fake-aws-dest.txt
+          cat > "$RUNNER_TEMP/metrics.json" <<'EOF'
+          [
+            {"type": "result", "duration_ms": 999, "num_turns": 99, "modelUsage": {"first-model": {}}},
+            {"type": "result", "num_turns": "3", "usage": {"input_tokens": "not-a-number"}, "modelUsage": "bogus"}
+          ]
+          EOF
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/metrics.json
+      - name: Assert defaults and default bucket/prefix
+        run: |
+          if [ ! -f /tmp/fake-aws-uploaded.json ]; then
+            echo "FAIL: aws s3 cp was not called"; exit 1
+          fi
+          echo "payload:"; cat /tmp/fake-aws-uploaded.json
+          DEST="$(cat /tmp/fake-aws-dest.txt)"
+          echo "dest: $DEST"
+          case "$DEST" in
+            s3://ossci-raw-job-status/claude_code_usage/*.json) echo "PASS: default destination ok" ;;
+            *) echo "FAIL: unexpected destination"; exit 1 ;;
+          esac
+          P=/tmp/fake-aws-uploaded.json
+          check() {
+            actual="$(jq -r "$1" "$P")"
+            if [ "$actual" != "$2" ]; then
+              echo "FAIL: $1 = '$actual', expected '$2'"; exit 1
+            fi
+            echo "PASS: $1 = $actual"
+          }
+          check '.duration_ms' 0
+          check '.num_turns' 3
+          check '.total_cost_usd' 0
+          check '.input_tokens' 0
+          check '.output_tokens' 0
+          check '.cache_read_input_tokens' 0
+          check '.cache_creation_input_tokens' 0
+          check '.model' ''

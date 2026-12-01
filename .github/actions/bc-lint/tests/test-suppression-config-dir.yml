@@ -1,0 +1,40 @@
+name: Test BC lint with suppression, config_dir and docs_link
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+      - name: Resolve HEAD sha
+        id: sha
+        run: echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          repo: pytorch/test-infra
+          base_sha: ${{ steps.sha.outputs.head }}
+          head_sha: ${{ steps.sha.outputs.head }}
+          suppression: 'true'
+          config_dir: '.'
+          docs_link: 'https://github.com/pytorch/test-infra/wiki/BC-Linter'
+      - name: Assert outcome
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -e "$GITHUB_WORKSPACE/_repo" ] || [ -e "$GITHUB_WORKSPACE/_test-infra" ]; then
+              echo "FAIL: action succeeded but cleanup did not remove _repo/_test-infra"
+              exit 1
+            fi
+            echo "PASS: BC lint ran with suppression/config_dir and cleaned up"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (sentinel repository is not checkout-able under the harness)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

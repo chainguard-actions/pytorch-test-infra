@@ -1,0 +1,31 @@
+name: Test docker daemon not running is started
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mocks with docker daemon down
+        run: |
+          rm -f /.inarc /.incontainer 2>/dev/null || true
+          bash "$GITHUB_WORKSPACE/tests/fixtures/setup-mocks.sh"
+          touch "$RUNNER_TEMP/mock-state/docker_down" "$RUNNER_TEMP/mock-state/systemctl_inactive"
+      - id: action
+        uses: .
+      - name: Assert docker daemon was started via systemctl
+        run: |
+          L="$RUNNER_TEMP/mock-logs"
+          cat "$L/systemctl.log" || true
+          grep -q 'is-active --quiet docker' "$L/systemctl.log" || { echo "FAIL: is-active not checked"; exit 1; }
+          grep -q '^start docker' "$L/systemctl.log" || { echo "FAIL: docker not started"; exit 1; }
+          grep -q 'systemctl start docker' "$L/sudo.log" || { echo "FAIL: start not run via sudo"; exit 1; }
+          echo "PASS"
+      - name: Assert remaining setup still completed
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR:-}"
+          [ -d "${RUNNER_ARTIFACT_DIR:-/nonexistent}" ] || { echo "FAIL: artifact dir missing"; exit 1; }
+          grep -q 'system prune -af' "$RUNNER_TEMP/mock-logs/docker.log" || { echo "FAIL: prune not run"; exit 1; }
+          echo "PASS"

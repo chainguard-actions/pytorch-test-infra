@@ -1,0 +1,35 @@
+name: Test is_windows enabled disables strict mode
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare build env without CONDA_RUN and script
+        run: |
+          # CONDA_RUN intentionally left unset: only works without `set -u`
+          echo 'export WIN_VAR="win-ok"' > "$RUNNER_TEMP/build_env_win.sh"
+          cat > "$RUNNER_TEMP/win-script.sh" <<'EOF'
+          echo "${WIN_VAR}" > "$RUNNER_TEMP/win-marker.txt"
+          EOF
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/build_env_win.sh" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          is_windows: enabled
+          script: ${{ runner.temp }}/win-script.sh
+      - name: Assert script ran
+        run: |
+          f="$RUNNER_TEMP/win-marker.txt"
+          if [ ! -f "$f" ]; then
+            echo "FAIL: marker not created"
+            exit 1
+          fi
+          ACTUAL="$(cat "$f")"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "win-ok" ]; then
+            echo "FAIL: expected 'win-ok'"
+            exit 1
+          fi
+          echo "PASS"

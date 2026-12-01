@@ -1,0 +1,32 @@
+name: Test image already present locally (no pull)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      FAKE_DOCKER_LOG: /tmp/fake-docker-calls.log
+      FAKE_IMAGE_PRESENT: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker/aws on PATH
+        run: |
+          mkdir -p /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-bin/docker" /tmp/fakebin/docker
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-bin/aws" /tmp/fakebin/aws
+          chmod +x /tmp/fakebin/docker /tmp/fakebin/aws
+          rm -f "$FAKE_DOCKER_LOG"
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image: example.com/pytorch/present:1.0
+      - name: Assert no pull performed
+        run: |
+          echo "--- calls ---"; cat "$FAKE_DOCKER_LOG"
+          grep -qx "docker inspect --type=image example.com/pytorch/present:1.0" "$FAKE_DOCKER_LOG" || { echo "FAIL: local inspect missing"; exit 1; }
+          if grep -q "^docker pull" "$FAKE_DOCKER_LOG"; then
+            echo "FAIL: docker pull should not be called when image is present"
+            exit 1
+          fi
+          echo "PASS"

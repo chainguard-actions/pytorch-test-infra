@@ -1,0 +1,43 @@
+name: Test TD scorer setup fails without tools/torchci
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Temporarily hide tools/torchci if present
+        run: |
+          if [ -e tools/torchci ]; then
+            mv tools/torchci "$RUNNER_TEMP/torchci-backup"
+            echo "hidden real tools/torchci"
+          fi
+      - id: action
+        uses: .
+        continue-on-error: true
+      - name: Restore tools/torchci
+        if: always()
+        run: |
+          if [ -e "$RUNNER_TEMP/torchci-backup" ]; then
+            mv "$RUNNER_TEMP/torchci-backup" tools/torchci
+            echo "restored tools/torchci"
+          fi
+      - name: Assert action failed due to missing requirements
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: expected failure when tools/torchci is missing"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert python 3.11 was still set up
+        run: |
+          v="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $v"
+          if [ "$v" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,26 @@
+name: Test non-linux target (quoted values)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Stage export script at expected path
+        run: |
+          mkdir -p test-infra/.github/scripts
+          cp tests/fixtures/export_matrix_variables.py test-infra/.github/scripts/export_matrix_variables.py
+          rm -f "${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}" "${RUNNER_TEMP}/matrix_to_export.json"
+      - id: action
+        uses: .
+        with:
+          binary-matrix: '{"python_version": "3.11", "desired_cuda": "cpu"}'
+          target-os: macos
+      - name: Assert quoted env lines
+        run: |
+          F="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          if [ ! -f "$F" ]; then echo "FAIL: $F missing"; exit 1; fi
+          cat "$F"
+          grep -qx 'PYTHON_VERSION="3.11"' "$F" || { echo "FAIL: PYTHON_VERSION quoted line"; exit 1; }
+          grep -qx 'DESIRED_CUDA="cpu"' "$F" || { echo "FAIL: DESIRED_CUDA quoted line"; exit 1; }
+          echo "PASS"

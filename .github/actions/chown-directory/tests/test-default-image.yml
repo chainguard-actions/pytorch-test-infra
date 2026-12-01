@@ -1,0 +1,38 @@
+name: Test default alpine image with mocked docker
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker that records its arguments
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/docker" <<'EOF'
+          #!/bin/bash
+          : > "$RUNNER_TEMP/docker-args.txt"
+          for a in "$@"; do printf '%s\n' "$a" >> "$RUNNER_TEMP/docker-args.txt"; done
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/target-dir"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ runner.temp }}/target-dir
+      - name: Assert docker invoked with default image and correct args
+        env:
+          TARGET: ${{ runner.temp }}/target-dir
+        run: |
+          echo "recorded args:"; cat "$RUNNER_TEMP/docker-args.txt"
+          expected="$(printf '%s\n' run --rm -v "${TARGET}:/v" -w /v \
+            308535385114.dkr.ecr.us-east-1.amazonaws.com/tool/alpine \
+            chown -R "$(id -u):$(id -g)" .)"
+          actual="$(cat "$RUNNER_TEMP/docker-args.txt")"
+          if [ "$actual" != "$expected" ]; then
+            echo "FAIL: expected:"; echo "$expected"
+            exit 1
+          fi
+          echo "PASS"

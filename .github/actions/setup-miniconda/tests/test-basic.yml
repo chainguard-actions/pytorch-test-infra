@@ -1,0 +1,66 @@
+name: Test basic usage (defaults)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+      - name: Assert conda environment exported
+        shell: bash
+        run: |
+          echo "CONDA_PREFIX=$CONDA_PREFIX"
+          echo "CONDA_ENV=$CONDA_ENV"
+          echo "CONDA_RUN=$CONDA_RUN"
+          echo "CONDA_INSTALL=$CONDA_INSTALL"
+          if [ "$CONDA_PREFIX" != "$RUNNER_TEMP/conda_environment_$GITHUB_RUN_ID" ]; then
+            echo "FAIL: unexpected CONDA_PREFIX"
+            exit 1
+          fi
+          if [ "$CONDA_ENV" != "$CONDA_PREFIX" ]; then
+            echo "FAIL: CONDA_ENV should equal CONDA_PREFIX"
+            exit 1
+          fi
+          if [ -z "$CONDA_RUN" ] || [ -z "$CONDA_INSTALL" ]; then
+            echo "FAIL: CONDA_RUN/CONDA_INSTALL not set"
+            exit 1
+          fi
+          if [ ! -d "$CONDA_PREFIX" ]; then
+            echo "FAIL: conda env dir missing"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert python version and default packages
+        shell: bash
+        run: |
+          VER=$($CONDA_RUN python -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+          echo "python version: $VER"
+          if [ "$VER" != "3.9" ]; then
+            echo "FAIL: expected python 3.9"
+            exit 1
+          fi
+          CMAKE=$($CONDA_RUN cmake --version | head -n1)
+          echo "cmake: $CMAKE"
+          if ! echo "$CMAKE" | grep -q "3.22"; then
+            echo "FAIL: expected cmake 3.22"
+            exit 1
+          fi
+          $CONDA_RUN ninja --version || { echo "FAIL: ninja missing"; exit 1; }
+          echo "PASS"
+      - name: Assert conda on PATH and channel priority reset
+        shell: bash
+        run: |
+          which conda
+          if [ "$(which conda)" != "$RUNNER_TEMP/miniconda/bin/conda" ]; then
+            echo "FAIL: conda on PATH is not the miniconda install"
+            exit 1
+          fi
+          PRIO=$(conda config --show channel_priority)
+          echo "$PRIO"
+          if ! echo "$PRIO" | grep -q "disabled"; then
+            echo "FAIL: channel_priority not disabled"
+            exit 1
+          fi
+          echo "PASS"

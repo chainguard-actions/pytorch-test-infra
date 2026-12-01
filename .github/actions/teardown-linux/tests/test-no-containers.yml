@@ -1,0 +1,46 @@
+name: Test no running containers (docker stop failure tolerated)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker shim (no containers)
+        run: |
+          set -eu
+          BIN="$RUNNER_TEMP/fakebin"
+          mkdir -p "$BIN"
+          rm -f /tmp/fake-docker.log
+          : > /tmp/fake-docker-ps
+          cat > "$BIN/docker" <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/fake-docker.log
+          case "$1" in
+            ps) cat /tmp/fake-docker-ps 2>/dev/null ;;
+            stop)
+              if [ $# -lt 2 ]; then
+                echo "\"docker stop\" requires at least 1 argument." >&2
+                exit 1
+              fi ;;
+            system) echo "Total reclaimed space: 0B" ;;
+          esac
+          exit 0
+          EOF
+          chmod +x "$BIN/docker"
+          echo "$BIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          skip-wait-ssh: "1"
+      - name: Assert action succeeded and pruned despite stop failure
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "docker calls:"; cat /tmp/fake-docker.log
+          [ "$OUTCOME" = "success" ] || { echo "FAIL: action did not succeed"; exit 1; }
+          grep -qx "stop" /tmp/fake-docker.log || { echo "FAIL: bare docker stop not attempted"; exit 1; }
+          grep -qx "system prune -af" /tmp/fake-docker.log || { echo "FAIL: docker system prune -af not called"; exit 1; }
+          echo "PASS"

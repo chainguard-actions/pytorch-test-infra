@@ -1,0 +1,57 @@
+name: Test default usage with no ssh sessions
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker and who shims
+        run: |
+          set -eu
+          BIN="$RUNNER_TEMP/fakebin"
+          mkdir -p "$BIN"
+          rm -f /tmp/fake-docker.log /tmp/fake-who.log
+          printf 'c0ffee\n' > /tmp/fake-docker-ps
+          cat > "$BIN/docker" <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/fake-docker.log
+          case "$1" in
+            ps) cat /tmp/fake-docker-ps 2>/dev/null ;;
+            stop)
+              if [ $# -lt 2 ]; then
+                echo "\"docker stop\" requires at least 1 argument." >&2
+                exit 1
+              fi ;;
+            system) echo "Total reclaimed space: 0B" ;;
+          esac
+          exit 0
+          EOF
+          cat > "$BIN/who" <<'EOF'
+          #!/bin/bash
+          echo "called" >> /tmp/fake-who.log
+          EOF
+          chmod +x "$BIN/docker" "$BIN/who"
+          echo "$BIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert ssh check ran exactly once
+        run: |
+          if [ ! -f /tmp/fake-who.log ]; then
+            echo "FAIL: who was not invoked in default mode"
+            exit 1
+          fi
+          N=$(wc -l < /tmp/fake-who.log)
+          echo "who calls: $N"
+          if [ "$N" -ne 1 ]; then
+            echo "FAIL: expected exactly 1 who call"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert containers stopped and system pruned
+        run: |
+          echo "docker calls:"; cat /tmp/fake-docker.log
+          grep -qx "stop c0ffee" /tmp/fake-docker.log || { echo "FAIL: docker stop c0ffee not called"; exit 1; }
+          grep -qx "system prune -af" /tmp/fake-docker.log || { echo "FAIL: docker system prune -af not called"; exit 1; }
+          echo "PASS"

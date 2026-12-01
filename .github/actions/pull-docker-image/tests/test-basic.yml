@@ -1,0 +1,35 @@
+name: Test basic pull (image not present locally, default registry)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      FAKE_DOCKER_LOG: /tmp/fake-docker-calls.log
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker/aws on PATH
+        run: |
+          mkdir -p /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-bin/docker" /tmp/fakebin/docker
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-bin/aws" /tmp/fakebin/aws
+          chmod +x /tmp/fakebin/docker /tmp/fakebin/aws
+          rm -f "$FAKE_DOCKER_LOG"
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image: 308535385114.dkr.ecr.us-east-1.amazonaws.com/pytorch/test:latest
+      - name: Assert login, manifest inspect and pull happened
+        run: |
+          echo "--- calls ---"; cat "$FAKE_DOCKER_LOG"
+          IMG=308535385114.dkr.ecr.us-east-1.amazonaws.com/pytorch/test:latest
+          grep -qx "aws ecr get-login-password --region us-east-1" "$FAKE_DOCKER_LOG" || { echo "FAIL: aws ecr login not called"; exit 1; }
+          grep -qx "docker login -u AWS --password-stdin 308535385114.dkr.ecr.us-east-1.amazonaws.com" "$FAKE_DOCKER_LOG" || { echo "FAIL: docker login to default registry missing"; exit 1; }
+          grep -qx "login-password: fake-ecr-password" "$FAKE_DOCKER_LOG" || { echo "FAIL: password not piped to docker login"; exit 1; }
+          grep -qx "docker manifest inspect $IMG" "$FAKE_DOCKER_LOG" || { echo "FAIL: manifest inspect missing"; exit 1; }
+          grep -qx "docker inspect --type=image $IMG" "$FAKE_DOCKER_LOG" || { echo "FAIL: local inspect missing"; exit 1; }
+          COUNT=$(grep -cx "docker pull $IMG" "$FAKE_DOCKER_LOG" || true)
+          echo "pull count: $COUNT"
+          if [ "$COUNT" != "1" ]; then echo "FAIL: expected exactly 1 pull"; exit 1; fi
+          echo "PASS"

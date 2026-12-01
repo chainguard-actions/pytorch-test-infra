@@ -1,0 +1,62 @@
+name: Test basic teardown (powershell shimmed on Linux)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake powershell shim (action is Windows-only)
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          rm -f /tmp/fake-powershell.log
+          cat > "$RUNNER_TEMP/fakebin/powershell" <<'EOF'
+          #!/bin/sh
+          log=/tmp/fake-powershell.log
+          echo "ARGS: $*" >> "$log"
+          for a in "$@"; do
+            p="$a"
+            if [ ! -f "$p" ]; then
+              p=$(printf '%s' "$a" | sed -n "s/^[. ]*'\(.*\)'[ ]*$/\1/p")
+            fi
+            if [ -n "$p" ] && [ -f "$p" ]; then
+              echo "--- SCRIPT $p" >> "$log"
+              cat "$p" >> "$log"
+              echo "" >> "$log"
+            fi
+          done
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/powershell"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert both teardown scripts were executed
+        run: |
+          echo "---- log ----"
+          cat /tmp/fake-powershell.log || { echo "FAIL: powershell was never invoked"; exit 1; }
+          count=$(grep -c '^ARGS:' /tmp/fake-powershell.log)
+          echo "invocations: $count"
+          if [ "$count" -lt 2 ]; then
+            echo "FAIL: expected 2 powershell invocations"
+            exit 1
+          fi
+          if ! grep -q 'Get-SSH-Users' /tmp/fake-powershell.log; then
+            echo "FAIL: session-drain script not executed"
+            exit 1
+          fi
+          if ! grep -q 'Get-SSH-Sessions' /tmp/fake-powershell.log; then
+            echo "FAIL: kill-sessions script not executed"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert step outcome
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL"
+            exit 1
+          fi
+          echo "PASS"

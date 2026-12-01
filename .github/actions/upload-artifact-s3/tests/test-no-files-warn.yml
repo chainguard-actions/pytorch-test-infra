@@ -1,0 +1,29 @@
+name: Test no files found (default warn)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          name: no-files-artifact
+          path: does-not-exist-dir/**/*.nothing
+      - name: Assert action succeeded with no upload
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          UPLOADED: ${{ steps.action.outputs.uploaded-objects }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "uploaded-objects: '$UPLOADED'"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success with warn behavior"
+            exit 1
+          fi
+          if [ -n "$UPLOADED" ]; then
+            echo "FAIL: expected no uploaded objects"
+            exit 1
+          fi
+          echo "PASS"

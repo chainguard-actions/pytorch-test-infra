@@ -1,0 +1,37 @@
+name: Test push=false with default inputs
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          rm -rf /tmp/fake-docker
+          mkdir -p /tmp/fake-docker
+          echo success > /tmp/fake-docker/mode
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker.sh" "$RUNNER_TEMP/fakebin/docker"
+          chmod +x "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/example/check:test
+          push: 'false'
+      - name: Assert output and args
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          cat /tmp/fake-docker/last-build-args
+          A=/tmp/fake-docker/last-build-args
+          fail() { echo "FAIL: $1"; exit 1; }
+          [ "$ACTUAL" = "ghcr.io/example/check:test" ] || fail "wrong image output"
+          if grep -qxF -- --push "$A"; then fail "--push should not be passed"; fi
+          for f in --file --target --build-arg --label --cache-from --cache-to; do
+            if grep -qxF -- "$f" "$A"; then fail "unexpected $f"; fi
+          done
+          [ "$(tail -n1 "$A")" = "." ] || fail "default context should be ."
+          echo "PASS"
