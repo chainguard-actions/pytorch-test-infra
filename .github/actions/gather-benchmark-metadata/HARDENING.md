@@ -16,7 +16,7 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ### unpinned-uses (severity: high)
 
-action.yml references a composite step by branch instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. If that branch changes, the code this action runs changes with it.
+action.yml has a composite step that references an action by branch name instead of a full commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin it to a 40-character commit SHA.
 
 Locations:
 
@@ -24,7 +24,7 @@ Locations:
 
 ### script-injection (severity: high)
 
-Rule (a), direct expression interpolation, in the 'Gather the metadata' step: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The input is pasted into the shell script before bash runs it, so a crafted value can break out of the quotes and run commands. Fix: pass it through an env var (e.g. VENV: ${{ inputs.venv }}) and use "$VENV" in the script.
+Rule (a), direct expression interpolation: the 'Gather the metadata' step puts the input expression `${{ inputs.venv }}` straight into the run script: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script before the shell runs, so the caller can inject shell commands. Pass it through an env variable (e.g. VENV: ${{ inputs.venv }}) and use "$VENV" in the script.
 
 Locations:
 
@@ -55,5 +55,5 @@ Locations:
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/get-workflow-job-id to commit 13fc79c71b9a7c86a46d898782991a6418778f0b, the upstream commit this version was built from (marked '# main'). Moved inputs.venv into the step's env as VENV and referenced it as "${VENV}" in the 'Gather the metadata' step. I haven't run the action to test these changes.
+Pinned the pytorch/test-infra/.github/actions/get-workflow-job-id reference to 13fc79c71b9a7c86a46d898782991a6418778f0b. This is the upstream commit this mirror version was built from, and I confirmed it exists with lookup_action_sha. The old '# main' ref is kept as a comment. Also moved inputs.venv into the step's env: block as VENV, so the script now uses "${VENV}" in the -n check and in the source line.
 
