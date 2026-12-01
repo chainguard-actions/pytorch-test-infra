@@ -16,21 +16,21 @@ Action **pytorch--test-infra--.github--actions--setup-linux/v20261125-223308** w
 
 ### unpinned-uses (severity: high)
 
-The composite action step pins to a branch, not a commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. If that branch changes, the code this action runs changes with it. Pin it to a full 40-character commit SHA.
+The composite action step references a branch instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Pin it to a commit SHA.
 
 Locations:
 
-- `action.yml:90`
+- `action.yml:91`
 
 ### github-env-injection (severity: high)
 
-The 'Setup useful environment variables' step builds values from the inherited process env var RUNNER_TEMP and writes them to $GITHUB_ENV without sanitizing them first. The lines are `echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR}" >> "${GITHUB_ENV}"`, plus the same pattern for RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR. RUNNER_TEMP is not set inside the script, so the check treats it as workflow-controlled for a composite action. Pass each value through `printf '%s' ... | tr -d '\n\r'` right before the write.
+The step 'Setup useful environment variables' writes values built from the inherited process env var RUNNER_TEMP to $GITHUB_ENV without first running them through `printf '%s' ... | tr -d '\n\r'`. The writes are `echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR}" >> "${GITHUB_ENV}"`, the same pattern for RUNNER_TEST_RESULTS_DIR and the same pattern for RUNNER_DOCS_DIR. RUNNER_TEMP is not set inside this run: script, so under this check it counts as untrusted. Strip newlines and carriage returns from each value before writing it.
 
 Locations:
 
-- `action.yml:66`
-- `action.yml:71`
-- `action.yml:76`
+- `action.yml:69`
+- `action.yml:74`
+- `action.yml:79`
 
 ## Iteration Notes
 
@@ -40,9 +40,5 @@ Locations:
 
 **Notes:**
 
-Both findings are fixed in action.yml. I haven't run the action to test the changes.
-
-1. **unpinned-uses:** `pytorch/test-infra/.github/actions/setup-nvidia@main` now points at commit d50cbade0e174f113111122f50b7a814b9b4c61d, with a comment noting it came from main. That commit is the one upstream built this release from, and I confirmed it exists with lookup_action_sha. Because setup-nvidia lives in the same pytorch/test-infra repo, this keeps it on the same version as the rest of the action, not whatever main has moved to since.
-
-2. **github-env-injection:** Before each of the three writes to $GITHUB_ENV (RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR, RUNNER_DOCS_DIR), the value now goes through `printf '%s' ... | tr -d '\n\r'`, which strips newlines and carriage returns. The rm/mkdir steps before each write are unchanged.
+Pinned pytorch/test-infra/.github/actions/setup-nvidia to d50cbade0e174f113111122f50b7a814b9b4c61d, the upstream commit this mirror was built from, and kept '# main' as a comment. I used that commit rather than looking up the current tip of main, so the sub-action matches this exact release. In 'Setup useful environment variables', each of the three GITHUB_ENV writes (RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR, RUNNER_DOCS_DIR) now removes newlines and carriage returns with printf '%s' | tr -d '\n\r' before writing. Nothing else in the step changed. I haven't run the action to test these changes.
 
