@@ -16,7 +16,7 @@ Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v202611
 
 ### unpinned-uses (severity: high)
 
-action.yml composite steps reference actions by a mutable branch ref instead of a full 40-char commit SHA: line 31 `uses: pytorch/test-infra/.github/actions/setup-uv@main` and line 115 `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`.
+Composite action steps use mutable branch refs instead of full commit SHAs: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'.
 
 Locations:
 
@@ -25,7 +25,7 @@ Locations:
 
 ### github-env-injection (severity: high)
 
-Step 'Install dependencies' writes a value built from the inherited process env var RUNNER_TEMP to $GITHUB_ENV with no sanitization: `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. The step doesn't set RUNNER_TEMP itself, so under this check it counts as untrusted, and no `printf '%s' ... | tr -d '\n\r'` runs before the write. The target path is also not quoted. Fix: safe=$(printf '%s' "${RUNNER_TEMP}/benchmark-upload-venv" | tr -d '\n\r'); echo "VIRTUAL_ENV=$safe" >> "$GITHUB_ENV".
+The 'Install dependencies' step writes a value built from the inherited process env var RUNNER_TEMP to $GITHUB_ENV without the printf '%s' ... | tr -d '\n\r' sanitization step: 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. The value is not a literal computed inside the same run block, so the check requires sanitization.
 
 Locations:
 
@@ -39,5 +39,10 @@ Locations:
 
 **Notes:**
 
-Pinned pytorch/test-infra setup-uv and get-workflow-job-id to upstream_commit e9b5b0a4c36ebfde49dec880ae77705038009471 (confirmed it resolves; '# main' comment kept). Sanitized the VIRTUAL_ENV value written to $GITHUB_ENV with printf|tr -d '\n\r' and quoted "$GITHUB_ENV". Also stripped newlines from DEVICE_TYPE (built from command output) and quoted $GITHUB_ENV on the DEVICE_NAME write as defensive hardening.
+Both findings are fixed in action.yml.
+
+- **unpinned-uses:** The setup-uv and get-workflow-job-id steps referenced `@main`. Both are now pinned to the full commit `e9b5b0a4c36ebfde49dec880ae77705038009471 # v20261103-202628`. I confirmed with lookup_action_sha that the tag resolves to this commit, which is also the upstream commit for this release.
+- **github-env-injection:** The `VIRTUAL_ENV` value is now passed through `printf '%s' ... | tr -d '\n\r'` before it is written to `$GITHUB_ENV`, and `$GITHUB_ENV` is now quoted. The value itself is the same as before.
+
+No tests were run for these changes.
 

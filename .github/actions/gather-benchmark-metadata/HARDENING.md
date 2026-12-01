@@ -16,7 +16,7 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ### unpinned-uses (severity: high)
 
-action.yml points a composite step at a branch, not a 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Whoever controls that branch can change the code this action runs. Pin it to a full commit SHA.
+action.yml has a composite step that uses a branch ref instead of a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'. Pin it to a commit SHA.
 
 Locations:
 
@@ -24,7 +24,7 @@ Locations:
 
 ### script-injection (severity: high)
 
-Rule (a) is violated in the 'Gather the metadata' step: an expression is placed straight into the run: script. The offending lines are `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The caller controls inputs.venv, and the value is substituted into the script before the shell runs it, so text such as `"; malicious; "` would execute. Fix: pass it through env (e.g. `VENV: ${{ inputs.venv }}`) and use `"$VENV"` in the script.
+Rule (a), direct expression interpolation: the 'Gather the metadata' step puts ${{ inputs.venv }} straight into its run: script: 'if [[ -n "${{ inputs.venv }}" ]]; then' and 'source "${{ inputs.venv }}"'. The value is substituted into the script before the shell parses it, so a crafted value can inject shell commands. Move it into an env: variable (e.g. VENV: ${{ inputs.venv }}) and use "$VENV" in the script.
 
 Locations:
 
@@ -55,5 +55,5 @@ Locations:
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/get-workflow-job-id to e9b5b0a4c36ebfde49dec880ae77705038009471 (v20261103-202628, the upstream commit, confirmed by lookup). Moved inputs.venv into the step env as VENV and changed the script to use "${VENV}".
+Pinned pytorch/test-infra/.github/actions/get-workflow-job-id from @main to e9b5b0a4c36ebfde49dec880ae77705038009471 (the upstream commit this version was built from, verified via lookup). Moved inputs.venv into the step's env as VENV and the script now uses "${VENV}" in the -n check and the source command.
 
