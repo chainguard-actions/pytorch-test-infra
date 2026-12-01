@@ -16,7 +16,7 @@ Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v202611
 
 ### unpinned-uses (severity: high)
 
-action.yml pins two composite steps to the mutable branch ref @main instead of a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 115).
+action.yml has composite steps that point to a branch instead of a full commit SHA: `uses: pytorch/test-infra/.github/actions/setup-uv@main` (line 31) and `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main` (line 115). Pin both to a 40-character commit SHA.
 
 Locations:
 
@@ -25,7 +25,7 @@ Locations:
 
 ### github-env-injection (severity: high)
 
-The 'Install dependencies' step writes the inherited process env var RUNNER_TEMP to $GITHUB_ENV without sanitizing it first: 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. The script reads RUNNER_TEMP but never sets it, so under the check's composite-action rule it counts as workflow-controlled. Fix: compute safe=$(printf '%s' "${RUNNER_TEMP}/benchmark-upload-venv" | tr -d '\n\r') and write "VIRTUAL_ENV=$safe" to "$GITHUB_ENV".
+In the 'Install dependencies' step, `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV` writes to $GITHUB_ENV using RUNNER_TEMP, a process env var the composite script inherits rather than sets itself. Under this check, inherited env is treated as workflow-controlled. Normally the runner sets RUNNER_TEMP, so the real risk is low, but the value is not passed through `printf '%s' ... | tr -d '\n\r'` before the write, and the $GITHUB_ENV path is not quoted. Fix: compute `safe=$(printf '%s' "$VIRTUAL_ENV" | tr -d '\n\r')` and write `echo "VIRTUAL_ENV=$safe" >> "$GITHUB_ENV"`.
 
 Locations:
 
@@ -39,5 +39,5 @@ Locations:
 
 **Notes:**
 
-Changed the setup-uv and get-workflow-job-id sub-actions from @main to the upstream commit bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c, which this mirror version was built from. I checked the SHA with lookup_action_sha and left a '# v20261118-220128' comment so the version stays readable. The VIRTUAL_ENV value is now passed through tr -d '\n\r' to strip newlines before it is written to "$GITHUB_ENV", and $GITHUB_ENV is now quoted. I didn't run the action after the edits.
+Pinned setup-uv and get-workflow-job-id, which pointed at pytorch/test-infra@main, to upstream commit bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c (# v20261118-220128). This is the commit this version was built from, and lookup_action_sha confirmed it exists. The VIRTUAL_ENV write to $GITHUB_ENV now strips newlines with printf | tr -d '\n\r' and quotes "$GITHUB_ENV". I made two small changes beyond the findings in the same file: quoted "$GITHUB_ENV" in the DEVICE_NAME write, and stripped newlines from DEVICE_TYPE before writing it. Under set -u an unset DEVICE_TYPE still stops the step, as it did before. Nothing has been run or tested.
 

@@ -16,20 +16,20 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ### script-injection (severity: high)
 
-Rule (a) is violated: the expression ${{ inputs.venv }} is placed directly inside the run: script of the 'Gather the metadata' step. The offending lines are `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script text before bash runs, so a crafted venv input can inject shell commands. To fix it, map the input to an env var (VENV: ${{ inputs.venv }}) and use "$VENV" in the script.
+Rule (a): an expression is placed directly inside the 'Gather the metadata' run: script. Offending lines: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The input value is pasted into the script before bash runs, so a crafted value can break out of the quotes and run commands. Fix: map it to an env var (e.g. VENV: ${{ inputs.venv }}) and use "$VENV" in the script.
 
 Locations:
 
-- `action.yml:59`
-- `action.yml:60`
+- `action.yml:57`
+- `action.yml:58`
 
 ### unpinned-uses (severity: high)
 
-A composite step points to a branch instead of a commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin it to a full 40-character commit SHA.
+A composite step uses a mutable branch ref instead of a full commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`.
 
 Locations:
 
-- `action.yml:39`
+- `action.yml:38`
 
 ### static-inline-injection (severity: high)
 
@@ -55,5 +55,5 @@ Locations:
 
 **Notes:**
 
-I made two changes to action.yml in the 'Gather the metadata' step and the job-id step. First, the step no longer pastes ${{ inputs.venv }} into its script. The input now comes in through a VENV entry in the step's env: block, and the script uses "${VENV}" in both the empty check and the source line. Second, pytorch/test-infra/.github/actions/get-workflow-job-id is now pinned to commit bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c (marked '# main'). That is the commit this action version was built from, so the sub-action matches it. pytorch/test-infra's main branch is currently at a1a8f075de6859c2130f960ed710871b5f99ac19. I didn't pin to that because it would bring in newer code than this release used. Nothing has been run to test these changes.
+I moved inputs.venv into the step's env: block as VENV. The script now uses "${VENV}" for both the empty check and the source line, so the input is no longer pasted into the script. I pinned pytorch/test-infra/.github/actions/get-workflow-job-id to commit bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c (# main). That is upstream_commit, the commit this action version was built from. I chose it over the current tip of main (4fb10c14e852de185afae6dc3584bb720ab1a074, from lookup_action_sha) so the sub-action matches the rest of this release. Nothing was run to test the changes.
 
