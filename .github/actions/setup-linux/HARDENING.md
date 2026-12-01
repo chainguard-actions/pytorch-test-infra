@@ -16,19 +16,19 @@ Action **pytorch--test-infra--.github--actions--setup-linux/v20261103-202628** w
 
 ### unpinned-uses (severity: high)
 
-The composite step points to a branch instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Anyone who can push to that branch changes the code this action runs.
+The composite action step uses a branch ref instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Anyone who can push to that branch can change the code this action runs.
 
 Locations:
 
-- `action.yml:89`
+- `action.yml:86`
 
 ### github-env-injection (severity: high)
 
-The 'Setup useful environment variables' step builds values from the inherited process env var RUNNER_TEMP, which the script reads but does not set. It writes them to $GITHUB_ENV without the `printf '%s' ... | tr -d '\n\r'` sanitization step. The affected lines are `echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR}" >> "${GITHUB_ENV}"` and the matching lines for RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR.
+The 'Setup useful environment variables' step writes values built from the inherited process env var RUNNER_TEMP to $GITHUB_ENV, and nothing strips newlines first. The lines are `echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR}" >> "${GITHUB_ENV}"` and the matching RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR writes. RUNNER_TEMP is not set inside this script, so the composite action inherits it from the calling environment. The value should go through `printf '%s' ... | tr -d '\n\r'` before each write.
 
 Locations:
 
-- `action.yml:65`
+- `action.yml:63`
 
 ## Iteration Notes
 
@@ -38,5 +38,5 @@ Locations:
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/setup-nvidia@main to upstream_commit e9b5b0a4c36ebfde49dec880ae77705038009471 (same repo/commit this version was built from). Sanitized RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR with printf '%s' | tr -d '\n\r' before writing to $GITHUB_ENV.
+Pinned pytorch/test-infra/.github/actions/setup-nvidia from @main to the upstream commit this release was built from (e9b5b0a4c36ebfde49dec880ae77705038009471), so it matches the setup-linux snapshot. Current main is 0cb09fefe9296417b87227ed383fe47462480bf6. In 'Setup useful environment variables', each value written to $GITHUB_ENV (RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR, RUNNER_DOCS_DIR) now goes through printf '%s' | tr -d '\n\r' before the write. The directory creation and removal logic is unchanged.
 

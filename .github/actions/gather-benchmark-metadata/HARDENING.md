@@ -14,22 +14,22 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ## Findings Fixed
 
+### unpinned-uses (severity: high)
+
+action.yml has a composite step that points to a mutable branch instead of a full commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Fix: pin it to a 40-character commit SHA.
+
+Locations:
+
+- `action.yml:38`
+
 ### script-injection (severity: high)
 
-Rule (a): the 'Gather the metadata' step puts a GitHub Actions expression straight into its run: script: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script before the shell runs, so a crafted venv input can break out of the quotes and run its own commands. Fix: add `VENV: ${{ inputs.venv }}` to the step's env: block and use "$VENV" in the script.
+Sub-rule (a): the 'Gather the metadata' step puts the expression `${{ inputs.venv }}` straight into its run: script, in `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script text before the shell runs, so a crafted venv input can inject shell commands. Fix: pass it through an env: variable (e.g. VENV: ${{ inputs.venv }}) and refer to it as "$VENV" in the script.
 
 Locations:
 
 - `action.yml:57`
 - `action.yml:58`
-
-### unpinned-uses (severity: high)
-
-A composite step points to a branch, not a commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin it to a full 40-character commit SHA.
-
-Locations:
-
-- `action.yml:38`
 
 ### static-inline-injection (severity: high)
 
@@ -51,9 +51,12 @@ Locations:
 
 ### Iteration 1
 
-**Fixes applied:** script-injection, static-inline-injection, unpinned-uses
+**Fixes applied:** unpinned-uses, script-injection, static-inline-injection
 
 **Notes:**
 
-Moved inputs.venv into the step's env: as VENV and used "${VENV}" in the script. Pinned pytorch/test-infra/.github/actions/get-workflow-job-id from @main to e9b5b0a4c36ebfde49dec880ae77705038009471, which is the upstream commit this mirror version was built from (lookup confirmed it is a real commit), with '# main' kept as a comment.
+Both findings are fixed in action.yml. Nothing was run or tested.
+
+- **unpinned-uses:** `pytorch/test-infra/.github/actions/get-workflow-job-id@main` is now pinned to `e9b5b0a4c36ebfde49dec880ae77705038009471 # main`. That is the commit this mirror version was built from, given as upstream_commit in the request. I did not use lookup_action_sha, so this is not the current tip of `main`. It pins the sub-action to the same commit as the action itself. I also did not separately confirm that the sub-action path exists at that commit.
+- **script-injection / static-inline-injection:** `inputs.venv` is now passed through a new `VENV` entry in the step's env: block, and the script uses `"${VENV}"` in the `-n` check and in `source`. Behaviour is unchanged: the venv is only activated when the input is set.
 
