@@ -14,22 +14,22 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ## Findings Fixed
 
-### unpinned-uses (severity: high)
-
-The composite step points to a branch, not a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Whoever controls that branch can change the code this action runs. Pin it to a commit SHA.
-
-Locations:
-
-- `action.yml:38`
-
 ### script-injection (severity: high)
 
-Rule (a), direct expression interpolation. In the 'Gather the metadata' step, `${{ inputs.venv }}` is inserted straight into the run: script: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script text before the shell parses it, so a crafted venv input can run arbitrary commands. Move it into an env: variable (e.g. VENV: ${{ inputs.venv }}) and use "$VENV" instead.
+Rule (a): the expression ${{ inputs.venv }} is placed directly inside the run: script of the 'Gather the metadata' step, at `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script text before the shell runs, so a crafted venv input can break out of the quotes and run its own commands. Fix: set VENV: ${{ inputs.venv }} under env: and use "$VENV" in the script.
 
 Locations:
 
 - `action.yml:57`
 - `action.yml:58`
+
+### unpinned-uses (severity: high)
+
+A composite step points to a branch instead of a commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin it to a full 40-character commit SHA.
+
+Locations:
+
+- `action.yml:38`
 
 ### static-inline-injection (severity: high)
 
@@ -51,9 +51,9 @@ Locations:
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses, script-injection, static-inline-injection
+**Fixes applied:** script-injection, static-inline-injection, unpinned-uses
 
 **Notes:**
 
-I pinned pytorch/test-infra/.github/actions/get-workflow-job-id to commit 13fc79c71b9a7c86a46d898782991a6418778f0b, the upstream commit this action version was built from, with a '# main' comment. I checked that this commit exists with lookup_action_sha. In the 'Gather the metadata' step, inputs.venv is now passed in through a VENV variable in the step's env: block, and the script reads it as "${VENV}" in both the -n check and the source line. Nothing has been run to test these changes.
+Moved inputs.venv into the step's env: block as VENV and use "${VENV}" in the script. Pinned pytorch/test-infra/.github/actions/get-workflow-job-id to upstream commit 13fc79c71b9a7c86a46d898782991a6418778f0b (the commit this mirror version was built from) with a '# main' comment.
 

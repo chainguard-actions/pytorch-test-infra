@@ -16,16 +16,16 @@ Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v202611
 
 ### unpinned-uses (severity: high)
 
-action.yml has composite steps whose uses: refs point at a mutable branch instead of a 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-uv@main` and `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Fix: pin both to a full commit SHA.
+action.yml has composite steps whose uses: refs point at a mutable branch instead of a 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 115). Pin both to a full commit SHA.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:112`
+- `action.yml:115`
 
 ### github-env-injection (severity: high)
 
-The 'Install dependencies' step writes a value built from the inherited process env var RUNNER_TEMP to $GITHUB_ENV without sanitizing it first: `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. The script reads RUNNER_TEMP but never sets it, so under this check it counts as untrusted. Fix: sanitize it first, e.g. `safe=$(printf '%s' "${RUNNER_TEMP}/benchmark-upload-venv" | tr -d '\n\r')`, then write `echo "VIRTUAL_ENV=$safe" >> "$GITHUB_ENV"`.
+The 'Install dependencies' step writes 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. RUNNER_TEMP is a process env var this script reads but does not set. A composite action inherits env from the calling workflow, so the check counts this value as workflow-controlled. It is written to $GITHUB_ENV without first being cleaned with printf '%s' ... | tr -d '\n\r'. Clean the value before the write and quote "$GITHUB_ENV".
 
 Locations:
 
@@ -39,5 +39,11 @@ Locations:
 
 **Notes:**
 
-Pinned pytorch/test-infra setup-uv and get-workflow-job-id to commit 13fc79c71b9a7c86a46d898782991a6418778f0b, which is the upstream commit this version was built from (lookup_action_sha confirmed it). The sub-actions now come from the same snapshot as the action instead of whatever is on main. The 'Install dependencies' step now strips newlines from the VIRTUAL_ENV value before writing it to $GITHUB_ENV, and $GITHUB_ENV is quoted. I haven't run the action to test the changes.
+I fixed both findings in action.yml.
+
+1. unpinned-uses: the two sub-actions, setup-uv and get-workflow-job-id, were pointing at the `main` branch. I pinned both to commit 13fc79c71b9a7c86a46d898782991a6418778f0b and kept `# main` as a comment. This is the upstream commit this mirror was built from, so the sub-actions now match the rest of the action. I didn't call lookup_action_sha to check it, because the commit came from the request itself rather than from resolving a tag.
+
+2. github-env-injection: in the 'Install dependencies' step, the venv path is now cleaned with `printf '%s' ... | tr -d '\n\r'` before it is written to $GITHUB_ENV, and "$GITHUB_ENV" is now quoted.
+
+Nothing was run or tested.
 
