@@ -16,12 +16,12 @@ Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v202611
 
 ### unpinned-uses (severity: high)
 
-action.yml has composite steps that reference actions by a branch name instead of a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'. Pin both to a commit SHA.
+action.yml points two composite steps at a mutable branch instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-uv@main` (Setup uv step) and `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main` (Get workflow job id step). If that branch changes, the new code runs in this action without review.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:113`
+- `action.yml:121`
 
 ## Iteration Notes
 
@@ -31,5 +31,5 @@ Locations:
 
 **Notes:**
 
-I pinned both composite sub-actions in action.yml to commit 0569df511711f70601c984fe3a93dac324afc9ce. They are pytorch/test-infra/.github/actions/setup-uv and get-workflow-job-id, which were referenced as @main. That commit is the upstream_commit this mirror version (v20261109-192709) was built from, and lookup_action_sha confirmed it is a real commit in pytorch/test-infra. Pinning the sub-actions to the same commit as the parent action keeps them matched to it. Each pin has a trailing comment saying which ref it replaces. I made no other changes.
+Two `uses:` lines in action.yml pointed at the `main` branch: `pytorch/test-infra/.github/actions/setup-uv` and `get-workflow-job-id`. Both now point at commit 0569df511711f70601c984fe3a93dac324afc9ce, with a `# v20261109-192709` comment. I looked up the upstream tag v20261109-192709 and it resolves to that commit, so these sub-actions now run at the same commit as the release this action was built from. Nothing else in the file was changed, and I haven't run the action to test it.
 

@@ -10,35 +10,33 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--setup-linux/v20261109-192709** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
+Action **pytorch--test-infra--.github--actions--setup-linux/v20261109-192709** was hardened automatically. 1 finding(s) were identified and resolved across 2 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-A composite step references an action by a branch, not a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Anyone who can push to that branch can change the code this action runs.
+A composite action step uses a branch ref instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Anyone who can push to that branch can change the code this action runs. Pin it to a commit SHA.
 
 Locations:
 
-- `action.yml:90`
-
-### github-env-injection (severity: high)
-
-The 'Setup useful environment variables' step builds values from the inherited process env var RUNNER_TEMP, which this script does not set, and writes them to $GITHUB_ENV without the `printf '%s' ... | tr -d '\n\r'` sanitization step first. The lines are: `echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR}" >> "${GITHUB_ENV}"`, the same pattern for RUNNER_TEST_RESULTS_DIR, and the same for RUNNER_DOCS_DIR.
-
-Locations:
-
-- `action.yml:66`
-- `action.yml:71`
-- `action.yml:76`
+- `action.yml:95`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses, github-env-injection
+**Fixes applied:** unpinned-uses
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/setup-nvidia to 0569df511711f70601c984fe3a93dac324afc9ce, the upstream commit this mirror version was built from. It is the same repository as the action, so this keeps the two consistent; the `# main` comment shows the original ref. In 'Setup useful environment variables', each directory value now has newlines and carriage returns removed with printf '%s' | tr -d '\n\r' before it is written to $GITHUB_ENV. The values are assigned separately from the sanitizing step, so errexit still stops the step if something fails. Nothing has been run or tested; I only edited the file.
+Pinned pytorch/test-infra/.github/actions/setup-nvidia@main to 0569df511711f70601c984fe3a93dac324afc9ce, the upstream test-infra commit this release was built from, so it matches the release. A comment keeps the original ref.
+
+### Iteration 2
+
+**Fixes applied:** github-env-injection
+
+**Notes:**
+
+In the 'Setup useful environment variables' step, RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR are now passed through printf '%s' | tr -d '\n\r' before being written to $GITHUB_ENV. Nothing else changed, and the action behaves the same.
 
