@@ -1,0 +1,53 @@
+name: Test free-threaded Python 3.15t (conda-forge, no openssl pin)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      REPOSITORY: actions/checkout
+      REF: main
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake conda
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cp tests/fixtures/fake-conda.sh "$RUNNER_TEMP/fakebin/conda"
+          chmod +x "$RUNNER_TEMP/fakebin/conda"
+          rm -f /tmp/fake-conda.log
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          if [ -w /usr/local/bin ]; then
+            cp "$RUNNER_TEMP/fakebin/conda" /usr/local/bin/conda
+          elif command -v sudo >/dev/null 2>&1; then
+            sudo cp "$RUNNER_TEMP/fakebin/conda" /usr/local/bin/conda
+          fi
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: main
+          submodules: "false"
+          python-version: "3.15t"
+          cuda-version: cu130
+          arch: x86_64
+      - name: Assert ARTIFACT_NAME
+        run: |
+          echo "ARTIFACT_NAME: $ARTIFACT_NAME"
+          if [ "$ARTIFACT_NAME" != "actions_checkout_main_3.15t_cu130_x86_64" ]; then
+            echo "FAIL: expected actions_checkout_main_3.15t_cu130_x86_64"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert conda create args for 3.15t
+        run: |
+          cat /tmp/fake-conda.log
+          BUILD_CREATE="$(grep '^conda create' /tmp/fake-conda.log | grep conda_environment_ || true)"
+          echo "build create: $BUILD_CREATE"
+          echo "$BUILD_CREATE" | grep -q "python=3.15 " || { echo "FAIL: python=3.15 not requested"; exit 1; }
+          echo "$BUILD_CREATE" | grep -q "python-freethreading" || { echo "FAIL: python-freethreading missing"; exit 1; }
+          echo "$BUILD_CREATE" | grep -q "conda-forge" || { echo "FAIL: conda-forge channel missing"; exit 1; }
+          if echo "$BUILD_CREATE" | grep -q "openssl="; then
+            echo "FAIL: openssl pin should be cleared for 3.15"
+            exit 1
+          fi
+          echo "PASS"

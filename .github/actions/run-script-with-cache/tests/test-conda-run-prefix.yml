@@ -1,0 +1,25 @@
+name: Test CONDA_RUN prefix is used
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      BUILD_ENV_FILE: /tmp/build-env.sh
+      CONDA_RUN: "env FROM_CONDA_RUN=prefix-ok"
+      MARKER_FILE: /tmp/marker-conda.txt
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare build env file
+        run: |
+          echo 'export FROM_ENV_FILE=sourced-ok' > /tmp/build-env.sh
+          rm -f /tmp/marker-conda.txt
+      - id: action
+        uses: .
+        with:
+          script: tests/fixtures/write-marker.sh
+      - name: Assert CONDA_RUN prefix applied
+        run: |
+          cat /tmp/marker-conda.txt || { echo "FAIL: marker missing"; exit 1; }
+          grep -qx 'from_conda_run=prefix-ok' /tmp/marker-conda.txt || { echo "FAIL: CONDA_RUN prefix not applied"; exit 1; }
+          echo "PASS"

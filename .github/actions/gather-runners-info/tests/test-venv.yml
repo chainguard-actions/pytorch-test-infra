@@ -1,0 +1,72 @@
+name: Test gather runners info with venv
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide gather_runners_info.py at the path the action expects
+        run: |
+          set -eux
+          DEST_DIR="$GITHUB_WORKSPACE/../../scripts/benchmarks"
+          if [ ! -f "$DEST_DIR/gather_runners_info.py" ]; then
+            mkdir -p "$DEST_DIR" 2>/dev/null || sudo mkdir -p "$DEST_DIR"
+            cp tests/fixtures/gather_runners_info_stub.py "$DEST_DIR/gather_runners_info.py" 2>/dev/null \
+              || sudo cp tests/fixtures/gather_runners_info_stub.py "$DEST_DIR/gather_runners_info.py"
+          fi
+      - name: Create virtual environment
+        run: |
+          set -eux
+          python3 -m venv "$RUNNER_TEMP/venv" || {
+            (sudo apt-get update && sudo apt-get install -y python3-venv) || (apt-get update && apt-get install -y python3-venv)
+            python3 -m venv "$RUNNER_TEMP/venv"
+          }
+          echo "VENV_ACTIVATE=$RUNNER_TEMP/venv/bin/activate" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          venv: ${{ env.VENV_ACTIVATE }}
+      - name: Assert device env vars exported
+        run: |
+          echo "DEVICE_NAME=$DEVICE_NAME"
+          echo "DEVICE_TYPE=$DEVICE_TYPE"
+          case "$(uname -m)" in
+            aarch64|arm64) EXPECTED=arm64-cpu ;;
+            *) EXPECTED=cpu ;;
+          esac
+          if [ "$DEVICE_NAME" != "$EXPECTED" ]; then
+            echo "FAIL: expected DEVICE_NAME=$EXPECTED"
+            exit 1
+          fi
+          if [ -z "$DEVICE_TYPE" ]; then
+            echo "FAIL: DEVICE_TYPE is empty"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert psutil installed into the venv
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -c "import psutil; assert psutil.__version__ == '7.0.0', psutil.__version__" || {
+            echo "FAIL: psutil 7.0.0 not installed in venv"
+            exit 1
+          }
+          echo "PASS"
+      - name: Assert runners-info output
+        env:
+          ACTUAL: ${{ steps.action.outputs.runners-info }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ -z "$ACTUAL" ]; then
+            echo "FAIL: runners-info is empty"
+            exit 1
+          fi
+          echo "$ACTUAL" | python3 -c "
+          import json, os, sys
+          data = json.load(sys.stdin)
+          assert isinstance(data, list) and data, data
+          entry = data[0]
+          name = entry.get('name', entry.get('device_name'))
+          assert name == os.environ['DEVICE_NAME'], data
+          assert entry.get('type') == os.environ['DEVICE_TYPE'], data
+          " || { echo "FAIL: runners-info JSON mismatch"; exit 1; }
+          echo "PASS"

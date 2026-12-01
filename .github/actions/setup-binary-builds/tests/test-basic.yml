@@ -1,0 +1,85 @@
+name: Test basic usage (long python version, CUDA)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      REPOSITORY: actions/checkout
+      REF: main
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake conda
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cp tests/fixtures/fake-conda.sh "$RUNNER_TEMP/fakebin/conda"
+          chmod +x "$RUNNER_TEMP/fakebin/conda"
+          rm -f /tmp/fake-conda.log
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          if [ -w /usr/local/bin ]; then
+            cp "$RUNNER_TEMP/fakebin/conda" /usr/local/bin/conda
+          elif command -v sudo >/dev/null 2>&1; then
+            sudo cp "$RUNNER_TEMP/fakebin/conda" /usr/local/bin/conda
+          fi
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: main
+          submodules: "false"
+          python-version: "3.10.19"
+          cuda-version: cu124
+          arch: x86_64
+      - name: Assert repository checked out into subdirectory
+        run: |
+          ls -la "$GITHUB_WORKSPACE/actions/checkout" || true
+          if [ ! -f "$GITHUB_WORKSPACE/actions/checkout/action.yml" ]; then
+            echo "FAIL: actions/checkout/action.yml not found"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert ARTIFACT_NAME
+        run: |
+          echo "ARTIFACT_NAME: $ARTIFACT_NAME"
+          if [ "$ARTIFACT_NAME" != "actions_checkout_main_3.10_cu124_x86_64" ]; then
+            echo "FAIL: expected actions_checkout_main_3.10_cu124_x86_64"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert conda env exports
+        run: |
+          echo "CONDA_ENV: $CONDA_ENV"
+          echo "CONDA_RUN: $CONDA_RUN"
+          echo "BUILD_ENV_FILE: $BUILD_ENV_FILE"
+          if [ "$CONDA_ENV" != "${RUNNER_TEMP}/conda_environment_${GITHUB_RUN_ID}" ]; then
+            echo "FAIL: unexpected CONDA_ENV"
+            exit 1
+          fi
+          if [ "$CONDA_RUN" != "conda run --no-capture-output -p ${CONDA_ENV}" ]; then
+            echo "FAIL: unexpected CONDA_RUN"
+            exit 1
+          fi
+          if [ "$BUILD_ENV_FILE" != "${RUNNER_TEMP}/build_env_${GITHUB_RUN_ID}" ]; then
+            echo "FAIL: unexpected BUILD_ENV_FILE"
+            exit 1
+          fi
+          if ! grep -q "FAKE_PKG_HELPERS=1" "$BUILD_ENV_FILE"; then
+            echo "FAIL: build env file does not contain pkg helpers output"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert conda invocations
+        run: |
+          cat /tmp/fake-conda.log
+          grep -q "^conda clean --all --quiet --yes" /tmp/fake-conda.log || { echo "FAIL: conda clean not run"; exit 1; }
+          grep -q "^conda config --set channel_priority false" /tmp/fake-conda.log || { echo "FAIL: channel priority not reset"; exit 1; }
+          BUILD_CREATE="$(grep '^conda create' /tmp/fake-conda.log | grep conda_environment_ || true)"
+          echo "build create: $BUILD_CREATE"
+          echo "$BUILD_CREATE" | grep -q "python=3.10.19" || { echo "FAIL: python=3.10.19 not requested"; exit 1; }
+          echo "$BUILD_CREATE" | grep -q "openssl=3.5.6" || { echo "FAIL: openssl pin missing"; exit 1; }
+          echo "$BUILD_CREATE" | grep -q "cmake=3.31.2" || { echo "FAIL: cmake pin missing"; exit 1; }
+          if echo "$BUILD_CREATE" | grep -q "python-freethreading"; then
+            echo "FAIL: unexpected python-freethreading"
+            exit 1
+          fi
+          echo "PASS"

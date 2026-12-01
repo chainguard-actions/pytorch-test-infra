@@ -1,0 +1,62 @@
+name: Test basic upload with valid metrics
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/aws" <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/fake-aws-calls.log
+          if [ "$1" = "s3" ] && [ "$2" = "cp" ]; then
+            cp "$3" /tmp/fake-aws-uploaded.json
+          fi
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f /tmp/fake-aws-calls.log /tmp/fake-aws-uploaded.json /tmp/claude_usage.json
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ github.workspace }}/tests/fixtures/valid-output.json
+      - name: Assert aws s3 cp called with expected destination
+        run: |
+          cat /tmp/fake-aws-calls.log || { echo "FAIL: aws not called"; exit 1; }
+          LINE="$(head -n1 /tmp/fake-aws-calls.log)"
+          case "$LINE" in
+            "s3 cp /tmp/claude_usage.json s3://ossci-raw-job-status/claude_code_usage/"*".json") echo "PASS: destination ok" ;;
+            *) echo "FAIL: unexpected aws args: $LINE"; exit 1 ;;
+          esac
+          if [ "$(wc -l < /tmp/fake-aws-calls.log)" -ne 1 ]; then
+            echo "FAIL: expected exactly one aws call"; exit 1
+          fi
+      - name: Assert payload contents
+        run: |
+          P=/tmp/fake-aws-uploaded.json
+          cat "$P"
+          check() {
+            actual="$(jq -c "$1" "$P")"
+            echo "$1 => $actual"
+            if [ "$actual" != "$2" ]; then echo "FAIL: expected $2"; exit 1; fi
+          }
+          check '.duration_ms' '1234'
+          check '.num_turns' '5'
+          check '.total_cost_usd' '0.42'
+          check '.input_tokens' '100'
+          check '.output_tokens' '200'
+          check '.cache_read_input_tokens' '300'
+          check '.cache_creation_input_tokens' '400'
+          check '.model' '"claude-sonnet-4"'
+          check '.event_name' '"workflow_dispatch"'
+          check '.pr_number' '0'
+          check '.run_id | type' '"number"'
+          check '.run_attempt | type' '"number"'
+          check '.repo | type' '"string"'
+          check 'has("result")' 'false'
+          check '.timestamp | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.000$")' 'true'
+          echo "PASS"

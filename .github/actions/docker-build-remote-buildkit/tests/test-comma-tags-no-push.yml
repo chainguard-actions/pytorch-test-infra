@@ -1,0 +1,47 @@
+name: Test comma-separated tags with push disabled
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          rm -rf /tmp/fake-docker /tmp/fakebin
+          mkdir -p /tmp/fake-docker /tmp/fakebin
+          cp tests/fixtures/fake-docker/docker /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo success > /tmp/fake-docker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: ' ghcr.io/example/a:1 , ghcr.io/example/b:2 '
+          push: 'false'
+          connect-delay: '0'
+      - name: Assert image output is first trimmed tag
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/example/a:1" ]; then
+            echo "FAIL: expected 'ghcr.io/example/a:1'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert args
+        run: |
+          log=/tmp/fake-docker/calls.log
+          cat "$log"
+          build="$(grep '^CALL: buildx build' "$log")"
+          fail=0
+          echo "$build" | grep -qF -- "--tag ghcr.io/example/a:1" || { echo "FAIL: tag a"; fail=1; }
+          echo "$build" | grep -qF -- "--tag ghcr.io/example/b:2" || { echo "FAIL: tag b"; fail=1; }
+          if grep -qxF 'ARG:--push' "$log"; then echo "FAIL: --push present with push=false"; fail=1; fi
+          for opt in --file --target --build-arg --label --cache-from --cache-to; do
+            if grep -qxF "ARG:$opt" "$log"; then echo "FAIL: unexpected $opt"; fail=1; fi
+          done
+          echo "$build" | grep -qE ' \.$' || { echo "FAIL: default context '.' not last"; fail=1; }
+          [ "$fail" = 0 ] || exit 1
+          echo "PASS"

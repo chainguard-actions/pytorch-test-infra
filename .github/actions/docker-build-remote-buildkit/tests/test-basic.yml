@@ -1,0 +1,80 @@
+name: Test basic build with all buildx inputs
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          rm -rf /tmp/fake-docker /tmp/fakebin
+          mkdir -p /tmp/fake-docker /tmp/fakebin
+          cp tests/fixtures/fake-docker/docker /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo success > /tmp/fake-docker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: |
+            ghcr.io/example/image:abc123
+            ghcr.io/example/image:latest
+          context: tests/fixtures
+          file: tests/fixtures/Dockerfile
+          target: final
+          build-args: |
+            FOO=bar
+            SPACED=hello world
+          labels: |
+            org.opencontainers.image.title=demo
+          cache-from: type=registry,ref=ghcr.io/example/cache
+          cache-to: type=inline
+          connect-attempts: '2'
+          connect-delay: '0'
+      - name: Assert image output
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/example/image:abc123" ]; then
+            echo "FAIL: expected first tag"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert docker invocations
+        run: |
+          log=/tmp/fake-docker/calls.log
+          cat "$log"
+          fail=0
+          grep -q '^CALL: buildx create --name remote-buildkit --driver remote --use tcp://buildkitd-' "$log" || { echo "FAIL: builder not created"; fail=1; }
+          build="$(grep '^CALL: buildx build' "$log")"
+          echo "build line: $build"
+          case "$(uname -m)" in
+            aarch64|arm64) plat=linux/arm64 ;;
+            *) plat=linux/amd64 ;;
+          esac
+          for want in \
+            "--tag ghcr.io/example/image:abc123" \
+            "--tag ghcr.io/example/image:latest" \
+            "--platform $plat" \
+            "--file tests/fixtures/Dockerfile" \
+            "--target final" \
+            "--build-arg FOO=bar" \
+            "--label org.opencontainers.image.title=demo" \
+            "--cache-from type=registry,ref=ghcr.io/example/cache" \
+            "--cache-to type=inline" \
+            "--push"; do
+            if ! echo "$build" | grep -qF -- "$want"; then
+              echo "FAIL: missing '$want'"
+              fail=1
+            fi
+          done
+          grep -qxF 'ARG:SPACED=hello world' "$log" || { echo "FAIL: build-arg with space not passed as single arg"; fail=1; }
+          if ! echo "$build" | grep -qE ' tests/fixtures$'; then
+            echo "FAIL: context not last arg"; fail=1
+          fi
+          count="$(cat /tmp/fake-docker/build-count)"
+          [ "$count" = "1" ] || { echo "FAIL: expected 1 build call, got $count"; fail=1; }
+          [ "$fail" = 0 ] || exit 1
+          echo "PASS"

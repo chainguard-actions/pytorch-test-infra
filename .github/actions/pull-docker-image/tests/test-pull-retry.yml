@@ -1,0 +1,48 @@
+name: Test pull is retried after a transient failure
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock aws and docker (first pull fails)
+        run: |
+          set -e
+          M=/tmp/mockbin
+          rm -rf "$M"; mkdir -p "$M"
+          cat > "$M/aws" <<'EOF'
+          #!/bin/sh
+          echo "aws $*" >> /tmp/mockbin/aws.log
+          echo "fake-ecr-password"
+          EOF
+          cat > "$M/docker" <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/mockbin/docker.log
+          case "$1" in
+            login) cat > /tmp/mockbin/login-stdin.txt; exit 0 ;;
+            manifest) echo '{"config":{"size":1048576},"layers":[{"size":1048576}]}'; exit 0 ;;
+            inspect) exit 1 ;;
+            pull)
+              if [ ! -f /tmp/mockbin/pull-attempted ]; then
+                touch /tmp/mockbin/pull-attempted
+                echo "transient error" >&2
+                exit 1
+              fi
+              exit 0 ;;
+          esac
+          exit 0
+          EOF
+          chmod +x "$M/aws" "$M/docker"
+          echo "$M" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image: example.com/flaky/image:1
+      - name: Assert pull retried and succeeded
+        run: |
+          echo "--- docker.log"; cat /tmp/mockbin/docker.log
+          N=$(grep -cx "pull example.com/flaky/image:1" /tmp/mockbin/docker.log || true)
+          echo "pull count: $N"
+          [ "$N" = "2" ] || { echo "FAIL: expected 2 pull attempts"; exit 1; }
+          echo "PASS"

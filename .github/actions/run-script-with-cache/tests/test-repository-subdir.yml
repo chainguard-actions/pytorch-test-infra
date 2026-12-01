@@ -1,0 +1,27 @@
+name: Test repository input sets working directory
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      BUILD_ENV_FILE: /tmp/build-env.sh
+      CONDA_RUN: ""
+      MARKER_FILE: /tmp/marker-subdir.txt
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare build env file
+        run: |
+          echo 'export FROM_ENV_FILE=sourced-ok' > /tmp/build-env.sh
+          rm -f /tmp/marker-subdir.txt
+      - id: action
+        uses: .
+        with:
+          repository: tests/fixtures
+          script: write-marker.sh
+      - name: Assert script ran inside repository subdirectory
+        run: |
+          cat /tmp/marker-subdir.txt || { echo "FAIL: marker missing"; exit 1; }
+          grep -qx 'ran=yes' /tmp/marker-subdir.txt || { echo "FAIL: script did not run"; exit 1; }
+          grep -qE '^pwd=.*/tests/fixtures$' /tmp/marker-subdir.txt || { echo "FAIL: wrong working directory"; exit 1; }
+          echo "PASS"

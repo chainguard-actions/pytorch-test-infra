@@ -1,0 +1,51 @@
+name: Test custom-tag-prefix input
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws/docker CLIs (no real ECR access under act)
+        run: |
+          rm -f /tmp/act-build-args.txt
+          FAKEBIN="${RUNNER_TEMP:-/tmp}/fakebin"
+          mkdir -p "$FAKEBIN"
+          cat > "$FAKEBIN/aws" <<'EOF'
+          #!/bin/sh
+          echo "fake-password"
+          exit 0
+          EOF
+          cat > "$FAKEBIN/docker" <<'EOF'
+          #!/bin/sh
+          echo "fake docker $*" >&2
+          case "$1" in
+            login) cat >/dev/null; exit 0 ;;
+            manifest) exit 1 ;;
+            *) exit 0 ;;
+          esac
+          EOF
+          chmod +x "$FAKEBIN/aws" "$FAKEBIN/docker"
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image-name: my-image
+          custom-tag-prefix: pfx
+          docker-build-dir: tests/fixtures/docker
+          repo-name: myrepo
+          docker-registry: registry.example.com
+          always-rebuild: true
+      - name: Assert tag uses custom prefix
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          HASH="$(git rev-parse HEAD:tests/fixtures/docker)"
+          EXPECTED="registry.example.com/myrepo/my-image:pfx-${HASH}"
+          echo "actual:   $ACTUAL"
+          echo "expected: $EXPECTED"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL: docker-image mismatch"
+            exit 1
+          fi
+          echo "PASS"

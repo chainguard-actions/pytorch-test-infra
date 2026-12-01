@@ -1,0 +1,49 @@
+name: Test teardown with extra-delete-dir input
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide a 'powershell' shim on PATH (Linux runner has no Windows PowerShell)
+        run: |
+          mkdir -p "$RUNNER_TEMP/psbin"
+          cat > "$RUNNER_TEMP/psbin/powershell" <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/ps-invocations.log
+          script=$(echo "$*" | sed -n "s/.*'\(.*\)'.*/\1/p")
+          if [ -n "$script" ] && [ -f "$script" ]; then
+            cat "$script" >> /tmp/ps-scripts.log
+            echo "" >> /tmp/ps-scripts.log
+          fi
+          if command -v pwsh >/dev/null 2>&1 && [ -n "$script" ]; then
+            pwsh -NoProfile -NonInteractive -Command "function Get-CimInstance { }; function Get-CimAssociatedInstance { }; . '$script'"
+            exit $?
+          fi
+          exit 0
+          EOF
+          sed -i 's/^          //' "$RUNNER_TEMP/psbin/powershell"
+          chmod +x "$RUNNER_TEMP/psbin/powershell"
+          echo "$RUNNER_TEMP/psbin" >> "$GITHUB_PATH"
+          rm -f /tmp/ps-invocations.log /tmp/ps-scripts.log
+          mkdir -p "$RUNNER_TEMP/extra-dir"
+          echo keep > "$RUNNER_TEMP/extra-dir/file.txt"
+      - id: action
+        uses: .
+        with:
+          extra-delete-dir: ${{ runner.temp }}/extra-dir
+      - name: Assert action succeeded and ran both steps
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat /tmp/ps-invocations.log || true
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"; exit 1
+          fi
+          count=$(grep -c -- '-command' /tmp/ps-invocations.log || true)
+          if [ "$count" -ne 2 ]; then
+            echo "FAIL: expected 2 powershell invocations, got $count"; exit 1
+          fi
+          echo "PASS"

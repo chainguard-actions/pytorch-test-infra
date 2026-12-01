@@ -1,0 +1,63 @@
+name: Test host (non-container) runner
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure not flagged as container runner
+        run: |
+          if [ -f /.inarc ] || [ -f /.incontainer ]; then
+            sudo rm -f /.inarc /.incontainer || rm -f /.inarc /.incontainer
+          fi
+      - name: Install mocks
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-mocks.sh"
+      - id: action
+        uses: .
+      - name: Assert env dirs exported and created
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          echo "RUNNER_DOCS_DIR=$RUNNER_DOCS_DIR"
+          for v in "$RUNNER_ARTIFACT_DIR:$RUNNER_TEMP/artifacts" \
+                   "$RUNNER_TEST_RESULTS_DIR:$RUNNER_TEMP/test-results" \
+                   "$RUNNER_DOCS_DIR:$RUNNER_TEMP/docs"; do
+            actual="${v%%:*}"; expected="${v#*:}"
+            if [ "$actual" != "$expected" ]; then
+              echo "FAIL: expected '$expected' got '$actual'"; exit 1
+            fi
+            if [ ! -d "$actual" ]; then
+              echo "FAIL: directory $actual missing"; exit 1
+            fi
+          done
+          echo "PASS"
+      - name: Assert github env preserved
+        run: |
+          f="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          if [ ! -f "$f" ]; then echo "FAIL: $f missing"; exit 1; fi
+          for p in '^GITHUB' '^CI' '^RUNNER'; do
+            if ! grep -q "$p" "$f"; then echo "FAIL: no $p lines in $f"; exit 1; fi
+          done
+          echo "PASS"
+      - name: Assert ECR login and docker cleanup happened
+        run: |
+          cat "$MOCKLOG"
+          if ! grep -q 'docker login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com password=fake-ecr-password' "$MOCKLOG"; then
+            echo "FAIL: ECR docker login not performed correctly"; exit 1
+          fi
+          if ! grep -q 'aws ecr get-login-password --region us-east-1' "$MOCKLOG"; then
+            echo "FAIL: aws ecr get-login-password not called"; exit 1
+          fi
+          if ! grep -q 'docker system prune -af' "$MOCKLOG"; then
+            echo "FAIL: docker system prune not called on host runner"; exit 1
+          fi
+          if ! grep -q 'curl .*169.254.169.254/latest/meta-data/instance-id' "$MOCKLOG"; then
+            echo "FAIL: EC2 metadata not queried"; exit 1
+          fi
+          if [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG unexpectedly set: $GPU_FLAG"; exit 1
+          fi
+          echo "PASS"

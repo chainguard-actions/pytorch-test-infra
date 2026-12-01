@@ -1,0 +1,35 @@
+name: Test explicit github-server-url
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: main
+          path: server-url-target
+          github-server-url: https://github.com
+          additional-fetch-refs: ""
+      - name: Assert checkout from explicit server URL succeeded
+        env:
+          COMMIT: ${{ steps.action.outputs.commit }}
+        run: |
+          echo "commit: $COMMIT"
+          if [ ! -f "$GITHUB_WORKSPACE/server-url-target/action.yml" ]; then
+            echo "FAIL: action.yml not found in checkout"
+            exit 1
+          fi
+          if ! echo "$COMMIT" | grep -qE '^[0-9a-f]{40}$'; then
+            echo "FAIL: commit output is not a SHA"
+            exit 1
+          fi
+          URL="$(git -C "$GITHUB_WORKSPACE/server-url-target" config --get remote.origin.url)"
+          echo "origin url: $URL"
+          case "$URL" in
+            https://github.com/actions/checkout*) echo "PASS" ;;
+            *) echo "FAIL: unexpected origin URL"; exit 1 ;;
+          esac

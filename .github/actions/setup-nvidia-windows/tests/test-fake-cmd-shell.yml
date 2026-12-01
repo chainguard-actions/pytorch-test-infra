@@ -1,0 +1,53 @@
+name: Test action steps with a fake cmd shell
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake cmd shell that records the scripts it is asked to run
+        run: |
+          mkdir -p /tmp/fakebin
+          rm -f /tmp/fake-cmd.log
+          cat > /tmp/fakebin/cmd <<'EOF'
+          #!/bin/sh
+          log=/tmp/fake-cmd.log
+          echo "fake cmd invoked: $*" >> "$log"
+          for p in $(echo "$*" | tr -d '"' | tr ' ' '\n'); do
+            case "$p" in
+              *.cmd|*.bat)
+                if [ -f "$p" ]; then
+                  echo "=== script $p" >> "$log"
+                  cat "$p" >> "$log"
+                  echo >> "$log"
+                fi
+                ;;
+            esac
+          done
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/cmd
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert both action steps were executed through cmd
+        run: |
+          echo "---- fake cmd log ----"
+          cat /tmp/fake-cmd.log || { echo "FAIL: fake cmd never invoked"; exit 1; }
+          echo "----------------------"
+          COUNT=$(grep -c '^fake cmd invoked' /tmp/fake-cmd.log)
+          echo "invocations: $COUNT"
+          if [ "$COUNT" -lt 2 ]; then
+            echo "FAIL: expected at least 2 cmd invocations"
+            exit 1
+          fi
+          if ! grep -q 'driver_update.bat' /tmp/fake-cmd.log; then
+            echo "FAIL: driver_update.bat was not invoked"
+            exit 1
+          fi
+          if ! grep -q 'nvidia-smi' /tmp/fake-cmd.log; then
+            echo "FAIL: nvidia-smi verification was not invoked"
+            exit 1
+          fi
+          echo "PASS"

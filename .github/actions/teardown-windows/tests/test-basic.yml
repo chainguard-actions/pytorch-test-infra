@@ -1,0 +1,58 @@
+name: Test basic teardown (no ssh sessions)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide a 'powershell' shim on PATH (Linux runner has no Windows PowerShell)
+        run: |
+          mkdir -p "$RUNNER_TEMP/psbin"
+          cat > "$RUNNER_TEMP/psbin/powershell" <<'EOF'
+          #!/bin/bash
+          # Shim for 'shell: powershell' on a Linux runner. act invokes it as
+          #   powershell -command . /var/run/act/workflow/action-composite-N.ps1
+          # (path may or may not be quoted). Record the invocation and script,
+          # then run it with pwsh (if present) with stubs for Windows-only CIM cmdlets.
+          echo "$*" >> /tmp/ps-invocations.log
+          script=$(echo "$*" | grep -oE "/[^ '\"]+\.ps1" | tail -n1)
+          if [ -n "$script" ] && [ -f "$script" ]; then
+            cat "$script" >> /tmp/ps-scripts.log
+            echo "" >> /tmp/ps-scripts.log
+          else
+            echo "script not found: '$script'" >> /tmp/ps-invocations.log
+          fi
+          if command -v pwsh >/dev/null 2>&1 && [ -n "$script" ] && [ -f "$script" ]; then
+            pwsh -NoProfile -NonInteractive -Command "function Get-CimInstance { }; function Get-CimAssociatedInstance { }; . '$script'"
+            rc=$?
+            echo "pwsh rc=$rc" >> /tmp/ps-invocations.log
+            exit $rc
+          fi
+          exit 0
+          EOF
+          sed -i 's/^          //' "$RUNNER_TEMP/psbin/powershell"
+          chmod +x "$RUNNER_TEMP/psbin/powershell"
+          echo "$RUNNER_TEMP/psbin" >> "$GITHUB_PATH"
+          rm -f /tmp/ps-invocations.log /tmp/ps-scripts.log
+      - id: action
+        uses: .
+      - name: Assert both teardown steps ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "--- invocations ---"; cat /tmp/ps-invocations.log || true
+          echo "--- scripts ---"; cat /tmp/ps-scripts.log || true
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"; exit 1
+          fi
+          count=$(grep -c -- '-command' /tmp/ps-invocations.log || true)
+          echo "powershell invocations: $count"
+          if [ "$count" -ne 2 ]; then
+            echo "FAIL: expected 2 powershell invocations"; exit 1
+          fi
+          [ -f /tmp/ps-scripts.log ] || { echo "FAIL: no scripts captured"; exit 1; }
+          grep -q "Holding runner until all ssh sessions have logged out" /tmp/ps-scripts.log || { echo "FAIL: drain step script missing"; exit 1; }
+          grep -q "Get-SSH-Sessions" /tmp/ps-scripts.log || { echo "FAIL: kill-sessions step script missing"; exit 1; }
+          echo "PASS"

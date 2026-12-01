@@ -1,0 +1,41 @@
+name: Test skip-wait-ssh skips the ssh drain loop
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake who (always reports a session) and docker
+        run: |
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          LOG="$RUNNER_TEMP/calls.log"
+          mkdir -p "$FAKEBIN"
+          : > "$LOG"
+          cat > "$FAKEBIN/who" <<EOF
+          #!/bin/sh
+          echo "who" >> "$LOG"
+          echo "user     pts/0        2024-01-01 00:00 (10.0.0.1)"
+          EOF
+          cat > "$FAKEBIN/docker" <<EOF
+          #!/bin/sh
+          echo "docker \$*" >> "$LOG"
+          exit 0
+          EOF
+          chmod +x "$FAKEBIN/who" "$FAKEBIN/docker"
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        timeout-minutes: 3
+        with:
+          skip-wait-ssh: "true"
+      - name: Assert ssh wait skipped and docker cleanup ran
+        run: |
+          LOG="$RUNNER_TEMP/calls.log"
+          echo "--- calls ---"; cat "$LOG"
+          if grep -qx "who" "$LOG"; then
+            echo "FAIL: who was called even though skip-wait-ssh was set"
+            exit 1
+          fi
+          grep -qx "docker system prune -af" "$LOG" || { echo "FAIL: docker system prune -af not called"; exit 1; }
+          echo "PASS"

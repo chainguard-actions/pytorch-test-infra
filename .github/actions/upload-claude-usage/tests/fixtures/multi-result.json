@@ -1,0 +1,4 @@
+[
+  {"type": "result", "duration_ms": 1, "num_turns": 1, "total_cost_usd": 0.01, "usage": {"input_tokens": 1, "output_tokens": 1}, "modelUsage": {"first-model": {}}},
+  {"type": "result", "duration_ms": "999", "num_turns": 9, "total_cost_usd": 9.5, "usage": {"input_tokens": 90}, "modelUsage": "not-an-object"}
+]

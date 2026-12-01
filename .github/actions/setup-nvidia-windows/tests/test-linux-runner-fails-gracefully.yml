@@ -1,0 +1,32 @@
+name: Test action on non-Windows runner fails (no cmd shell / no NVIDIA GPU)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure no cmd shell is available
+        run: |
+          if command -v cmd >/dev/null 2>&1; then
+            echo "cmd unexpectedly present at $(command -v cmd)"
+          else
+            echo "cmd not present (expected on Linux)"
+          fi
+      - id: action
+        uses: .
+        continue-on-error: true
+      - name: Assert action ran and failed (Windows-only action on Linux)
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: Windows-only action failed on Linux runner as expected"
+          elif [ "$OUTCOME" = "success" ]; then
+            echo "FAIL: action unexpectedly succeeded without cmd shell / NVIDIA driver"
+            exit 1
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

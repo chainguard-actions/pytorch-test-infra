@@ -1,0 +1,26 @@
+name: Test basic script run
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      BUILD_ENV_FILE: /tmp/build-env.sh
+      CONDA_RUN: ""
+      MARKER_FILE: /tmp/marker-basic.txt
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare build env file
+        run: |
+          echo 'export FROM_ENV_FILE=sourced-ok' > /tmp/build-env.sh
+          rm -f /tmp/marker-basic.txt
+      - id: action
+        uses: .
+        with:
+          script: tests/fixtures/write-marker.sh
+      - name: Assert script ran and env file was sourced
+        run: |
+          cat /tmp/marker-basic.txt || { echo "FAIL: marker missing"; exit 1; }
+          grep -qx 'ran=yes' /tmp/marker-basic.txt || { echo "FAIL: script did not run"; exit 1; }
+          grep -qx 'from_env_file=sourced-ok' /tmp/marker-basic.txt || { echo "FAIL: BUILD_ENV_FILE not sourced"; exit 1; }
+          echo "PASS"

@@ -1,0 +1,45 @@
+name: Test multiple result entries (last wins, defensive coercion)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/aws" <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/fake-aws-calls.log
+          if [ "$1" = "s3" ] && [ "$2" = "cp" ]; then
+            cp "$3" /tmp/fake-aws-uploaded.json
+          fi
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f /tmp/fake-aws-calls.log /tmp/fake-aws-uploaded.json
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ github.workspace }}/tests/fixtures/multi-result.json
+      - name: Assert last result used with defaults for missing fields
+        run: |
+          P=/tmp/fake-aws-uploaded.json
+          [ -f "$P" ] || { echo "FAIL: nothing uploaded"; exit 1; }
+          cat "$P"
+          check() {
+            actual="$(jq -c "$1" "$P")"
+            echo "$1 => $actual"
+            if [ "$actual" != "$2" ]; then echo "FAIL: expected $2"; exit 1; fi
+          }
+          check '.duration_ms' '999'
+          check '.num_turns' '9'
+          check '.total_cost_usd' '9.5'
+          check '.input_tokens' '90'
+          check '.output_tokens' '0'
+          check '.cache_read_input_tokens' '0'
+          check '.cache_creation_input_tokens' '0'
+          check '.model' '""'
+          echo "PASS"

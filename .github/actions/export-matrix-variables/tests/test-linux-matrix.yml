@@ -1,0 +1,54 @@
+name: Test linux matrix export (no quotes)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare test-infra path and clean output file
+        run: |
+          set -e
+          cd "$GITHUB_WORKSPACE"
+          if [ -f .github/scripts/export_matrix_variables.py ]; then
+            rm -rf test-infra
+            ln -s . test-infra
+          else
+            echo "Script not found in repo; providing minimal stand-in"
+            mkdir -p test-infra/.github/scripts
+            cat > test-infra/.github/scripts/export_matrix_variables.py <<'EOF'
+          import argparse, json
+          p = argparse.ArgumentParser()
+          p.add_argument("--input-file", required=True)
+          p.add_argument("--add-quotes-around-value", action="store_true")
+          a = p.parse_args()
+          with open(a.input_file) as f:
+              m = json.load(f)
+          for k, v in m.items():
+              if a.add_quotes_around_value:
+                  print(f'{k.upper()}="{v}"')
+              else:
+                  print(f"{k.upper()}={v}")
+          EOF
+          fi
+          rm -f "$RUNNER_TEMP/github_env_$GITHUB_RUN_ID"
+      - id: action
+        uses: .
+        with:
+          binary-matrix: '{"python_version": "3.11", "gpu_arch_type": "cpu"}'
+          target-os: linux
+      - name: Assert exported variables
+        run: |
+          F="$RUNNER_TEMP/github_env_$GITHUB_RUN_ID"
+          echo "--- $F ---"
+          cat "$F" || { echo "FAIL: output file missing"; exit 1; }
+          if [ ! -f "$RUNNER_TEMP/matrix_to_export.json" ]; then
+            echo "FAIL: matrix_to_export.json not written"; exit 1
+          fi
+          if ! grep -qiE '^(MATRIX_)?python_version=3\.11$' "$F"; then
+            echo "FAIL: python_version not exported unquoted"; exit 1
+          fi
+          if ! grep -qiE '^(MATRIX_)?gpu_arch_type=cpu$' "$F"; then
+            echo "FAIL: gpu_arch_type not exported unquoted"; exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,46 @@
+name: Test action fails when pull always fails
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock aws and docker (pull always fails)
+        run: |
+          set -e
+          M=/tmp/mockbin
+          rm -rf "$M"; mkdir -p "$M"
+          cat > "$M/aws" <<'EOF'
+          #!/bin/sh
+          echo "fake-ecr-password"
+          EOF
+          cat > "$M/docker" <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/mockbin/docker.log
+          case "$1" in
+            login) cat >/dev/null; exit 0 ;;
+            manifest) echo '{"config":{"size":1048576},"layers":[{"size":1048576}]}'; exit 0 ;;
+            inspect) exit 1 ;;
+            pull) echo "not found" >&2; exit 1 ;;
+          esac
+          exit 0
+          EOF
+          chmod +x "$M/aws" "$M/docker"
+          echo "$M" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          docker-image: example.com/missing/image:none
+      - name: Assert action failed after 3 attempts
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "--- docker.log"; cat /tmp/mockbin/docker.log
+          [ "$OUTCOME" = "failure" ] || { echo "FAIL: expected failure outcome"; exit 1; }
+          N=$(grep -cx "pull example.com/missing/image:none" /tmp/mockbin/docker.log || true)
+          echo "pull count: $N"
+          [ "$N" = "3" ] || { echo "FAIL: expected 3 pull attempts"; exit 1; }
+          echo "PASS"

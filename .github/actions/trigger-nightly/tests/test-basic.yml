@@ -1,0 +1,88 @@
+name: Test basic nightly commit creation
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up a local fake remote (redirect github.com/act-test/* to local bare repos)
+        run: |
+          set -e
+          rm -rf /tmp/remotes /tmp/seed
+          mkdir -p /tmp/remotes
+          git init --bare /tmp/remotes/nightly-repo
+          ln -s /tmp/remotes/nightly-repo /tmp/remotes/nightly-repo.git
+          git init /tmp/seed
+          cd /tmp/seed
+          git config user.email "test@example.com"
+          git config user.name "Test User"
+          git checkout -b main
+          echo "main content" > README.md
+          git add README.md
+          git commit -m "main commit"
+          git push /tmp/remotes/nightly-repo main:refs/heads/main
+          git rev-parse HEAD > /tmp/main_sha
+          git rev-parse 'HEAD^{tree}' > /tmp/main_tree
+          git checkout --orphan nightly
+          git rm -rf . >/dev/null
+          echo "old nightly" > NIGHTLY.md
+          git add NIGHTLY.md
+          git commit -m "old nightly"
+          git push /tmp/remotes/nightly-repo nightly:refs/heads/nightly
+          git rev-parse HEAD > /tmp/old_nightly_sha
+          # Redirect both fetch and push for the fake repository to the local bare repo
+          git config --global url."file:///tmp/remotes/".insteadOf "https://github.com/act-test/"
+          git config --global --add safe.directory '*'
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+          repository: act-test/nightly-repo
+          ref: main
+          path: nightly-checkout
+      - name: Assert checkout landed in the subdirectory
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/nightly-checkout/README.md" ]; then
+            echo "FAIL: README.md not found under nightly-checkout"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert nightly branch was updated with a new commit
+        run: |
+          set -e
+          GD=/tmp/remotes/nightly-repo
+          MAIN_SHA=$(cat /tmp/main_sha)
+          MAIN_TREE=$(cat /tmp/main_tree)
+          OLD_NIGHTLY=$(cat /tmp/old_nightly_sha)
+          NEW_NIGHTLY=$(git --git-dir="$GD" rev-parse refs/heads/nightly)
+          PARENT=$(git --git-dir="$GD" rev-parse "${NEW_NIGHTLY}^")
+          TREE=$(git --git-dir="$GD" rev-parse "${NEW_NIGHTLY}^{tree}")
+          MSG=$(git --git-dir="$GD" log -1 --format=%s "$NEW_NIGHTLY")
+          echo "new nightly: $NEW_NIGHTLY parent: $PARENT tree: $TREE"
+          echo "message: $MSG"
+          if [ "$NEW_NIGHTLY" = "$OLD_NIGHTLY" ]; then
+            echo "FAIL: nightly was not updated"; exit 1
+          fi
+          if [ "$PARENT" != "$OLD_NIGHTLY" ]; then
+            echo "FAIL: parent should be old nightly $OLD_NIGHTLY"; exit 1
+          fi
+          if [ "$TREE" != "$MAIN_TREE" ]; then
+            echo "FAIL: tree should equal main tree $MAIN_TREE"; exit 1
+          fi
+          case "$MSG" in
+            *"nightly release (${MAIN_SHA})"*) ;;
+            *) echo "FAIL: unexpected commit message"; exit 1 ;;
+          esac
+          if ! echo "$MSG" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2} nightly release'; then
+            echo "FAIL: message should start with a date"; exit 1
+          fi
+          AUTHOR=$(git --git-dir="$GD" log -1 --format=%an "$NEW_NIGHTLY")
+          if [ "$AUTHOR" != "pytorchbot" ]; then
+            echo "FAIL: author should be pytorchbot, got $AUTHOR"; exit 1
+          fi
+          MAIN_NOW=$(git --git-dir="$GD" rev-parse refs/heads/main)
+          if [ "$MAIN_NOW" != "$MAIN_SHA" ]; then
+            echo "FAIL: main branch should be untouched"; exit 1
+          fi
+          echo "PASS"

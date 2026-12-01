@@ -1,0 +1,86 @@
+name: Test setup-windows with cpu
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install Windows-tool shims (curl metadata, powershell, cygpath)
+        run: |
+          set -eu
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          mkdir -p "$FAKEBIN"
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+          LOG="$RUNNER_TEMP/powershell-calls.log"
+          : > "$LOG"
+          echo "PS_LOG=$LOG" >> "$GITHUB_ENV"
+
+          cat > "$FAKEBIN/curl" <<EOF
+          #!/bin/sh
+          # Intercept EC2 metadata endpoint (unreachable under act); pass through otherwise.
+          case "\$*" in
+            *169.254.169.254/latest/api/token*) echo "fake-token"; exit 0 ;;
+            *169.254.169.254/latest/meta-data/*)
+              for a in "\$@"; do last="\$a"; done
+              echo "fake-\${last##*/}"; exit 0 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+
+          for ps in powershell pwsh; do
+            cat > "$FAKEBIN/$ps" <<EOF
+          #!/bin/sh
+          echo "$ps \$*" >> "$LOG"
+          exit 0
+          EOF
+          done
+
+          cat > "$FAKEBIN/cygpath" <<'EOF'
+          #!/bin/sh
+          for a in "$@"; do last="$a"; done
+          echo "$last"
+          EOF
+
+          chmod +x "$FAKEBIN"/*
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: cpu
+      - name: Assert git global config
+        run: |
+          for kv in "core.longpaths=true" "core.symlinks=true" "core.fsmonitor=false"; do
+            k="${kv%%=*}"; v="${kv#*=}"
+            actual="$(git config --global --get "$k" || true)"
+            echo "$k: $actual"
+            if [ "$actual" != "$v" ]; then
+              echo "FAIL: expected $k=$v"
+              exit 1
+            fi
+          done
+          echo "PASS"
+      - name: Assert powershell steps were invoked
+        run: |
+          cat "$PS_LOG"
+          n="$(wc -l < "$PS_LOG")"
+          if [ "$n" -lt 2 ]; then
+            echo "FAIL: expected at least 2 powershell invocations, got $n"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert environment variables and directories
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          if [ "$RUNNER_ARTIFACT_DIR" != "$RUNNER_TEMP/artifacts" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR expected $RUNNER_TEMP/artifacts"
+            exit 1
+          fi
+          if [ "$RUNNER_TEST_RESULTS_DIR" != "$RUNNER_TEMP/test-results" ]; then
+            echo "FAIL: RUNNER_TEST_RESULTS_DIR expected $RUNNER_TEMP/test-results"
+            exit 1
+          fi
+          [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL: artifact dir missing"; exit 1; }
+          [ -d "$RUNNER_TEST_RESULTS_DIR" ] || { echo "FAIL: test-results dir missing"; exit 1; }
+          echo "PASS"

@@ -1,0 +1,38 @@
+name: Test basic setup of TD scorer
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Show torchci source
+        run: |
+          ls -la tools/torchci || true
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          VER="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $VER"
+          if [ "$VER" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert torchci installed in editable mode
+        run: |
+          EDITABLE="$(python -m pip list --editable --format=freeze 2>/dev/null || true)"
+          echo "editable packages:"
+          echo "$EDITABLE"
+          if [ -z "$EDITABLE" ]; then
+            echo "FAIL: no editable packages installed (expected tools/torchci)"
+            exit 1
+          fi
+          LOCS="$(python -m pip list --editable -v 2>/dev/null || true)"
+          echo "$LOCS"
+          if ! echo "$LOCS" | grep -q "tools/torchci"; then
+            echo "FAIL: tools/torchci not installed as editable package"
+            exit 1
+          fi
+          echo "PASS"

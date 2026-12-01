@@ -1,0 +1,40 @@
+name: Test container runner
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Mark as container runner
+        run: |
+          sudo touch /.incontainer 2>/dev/null || touch /.incontainer
+          ls -l /.incontainer
+      - name: Install mocks
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-mocks.sh"
+      - id: action
+        uses: .
+      - name: Assert container-path behavior
+        run: |
+          cat "$MOCKLOG"
+          if ! grep -q 'docker login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com' "$MOCKLOG"; then
+            echo "FAIL: ECR login not performed"; exit 1
+          fi
+          if grep -q 'docker system prune' "$MOCKLOG"; then
+            echo "FAIL: docker prune should be skipped in container runner"; exit 1
+          fi
+          if grep -q '^lspci' "$MOCKLOG"; then
+            echo "FAIL: nvidia driver check should be skipped in container runner"; exit 1
+          fi
+          if [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG set without /dev/nvidiaX: $GPU_FLAG"; exit 1
+          fi
+          if [ "$RUNNER_ARTIFACT_DIR" != "$RUNNER_TEMP/artifacts" ] || [ ! -d "$RUNNER_ARTIFACT_DIR" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR wrong: $RUNNER_ARTIFACT_DIR"; exit 1
+          fi
+          echo "PASS"
+      - name: Cleanup marker
+        if: always()
+        run: sudo rm -f /.incontainer 2>/dev/null || rm -f /.incontainer

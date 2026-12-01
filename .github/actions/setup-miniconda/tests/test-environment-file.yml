@@ -1,0 +1,19 @@
+name: Test conda environment file
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          default-packages: "wheel"
+          environment-file: tests/fixtures/conda-env.txt
+      - name: Assert package from environment file installed
+        run: |
+          if ! $CONDA_RUN python -c 'import six; print(six.__version__)'; then
+            echo "FAIL: six from environment file not installed"; exit 1
+          fi
+          echo "PASS"

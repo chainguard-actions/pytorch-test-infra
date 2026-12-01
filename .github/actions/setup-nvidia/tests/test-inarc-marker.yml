@@ -1,0 +1,26 @@
+name: Test ARC container marker without GPU
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create /.inarc marker
+        run: |
+          SUDO=""; [ "$(id -u)" != 0 ] && command -v sudo >/dev/null && SUDO=sudo
+          $SUDO rm -f /.incontainer || true
+          $SUDO touch /.inarc
+      - id: action
+        uses: .
+      - name: Assert outputs
+        env:
+          HAS: ${{ steps.action.outputs.has-nvidia }}
+          INC: ${{ steps.action.outputs.in-container-runner }}
+        run: |
+          echo "has-nvidia: $HAS"
+          echo "in-container-runner: $INC"
+          if [ "$INC" != "true" ]; then echo "FAIL: expected in-container-runner=true"; exit 1; fi
+          if [ "$HAS" != "false" ]; then echo "FAIL: expected has-nvidia=false"; exit 1; fi
+          if [ "${HAS_NVIDIA_GPU:-}" != "false" ]; then echo "FAIL: expected HAS_NVIDIA_GPU=false"; exit 1; fi
+          echo "PASS"
