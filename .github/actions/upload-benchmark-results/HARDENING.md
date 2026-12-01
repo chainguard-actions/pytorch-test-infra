@@ -10,13 +10,13 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261119-192116** was hardened automatically. 2 finding(s) were identified and resolved across 2 iteration(s).
+Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261119-192116** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-Composite action steps reference actions by a mutable branch instead of a full 40-char commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 115).
+action.yml points two composite steps at the mutable branch ref @main instead of a full 40-character commit SHA: line 31 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and line 115 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'.
 
 Locations:
 
@@ -25,7 +25,7 @@ Locations:
 
 ### github-env-injection (severity: high)
 
-Step 'Install dependencies' writes a value built from the inherited process env var RUNNER_TEMP to $GITHUB_ENV without sanitizing it first: 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. The script reads RUNNER_TEMP but never sets it. In a composite action, the check counts any env var the script does not set itself as controlled by the calling workflow. Fix: set the path with safe=$(printf '%s' "${RUNNER_TEMP}/benchmark-upload-venv" | tr -d '\n\r') and write "VIRTUAL_ENV=$safe" to "$GITHUB_ENV".
+The 'Install dependencies' step writes to $GITHUB_ENV using RUNNER_TEMP, an env var the composite action inherits and does not set in its own script: 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. The value is not first cleaned with printf '%s' ... | tr -d '\n\r', so a newline in the inherited value could inject extra environment variables.
 
 Locations:
 
@@ -39,16 +39,5 @@ Locations:
 
 **Notes:**
 
-Both findings are fixed in action.yml. Nothing was run to test the changes.
-
-- unpinned-uses: the two sub-actions in the same repo (setup-uv and get-workflow-job-id) were pointing at the `main` branch. They now point at the commit this mirror version was built from, 7f4a746b35c7ac614b8dbfe3eb8a4e25fd23b3a4, with a `# main` comment. That commit comes from the request's upstream_commit, not from looking up `main` (which wasn't done), so the sub-actions now match this release rather than whatever `main` points to today.
-- github-env-injection: the venv path built from RUNNER_TEMP now has newlines stripped with `tr -d '\n\r'` before it is written as `VIRTUAL_ENV=$safe` to "$GITHUB_ENV", which is now quoted. The value is unchanged.
-
-### Iteration 2
-
-**Fixes applied:** github-env-injection
-
-**Notes:**
-
-The 'Get device type' step now strips newlines from DEVICE_TYPE with printf '%s' | tr -d '\n\r' before writing it to "$GITHUB_ENV". The variable stays as a bare "$DEVICE_TYPE" reference, so under set -u the step still fails like upstream when DEVICE_TYPE was never set. I also quoted $GITHUB_ENV in the 'Get device name' step, where DEVICE_NAME only ever holds fixed values. Nothing was run to test the change.
+Pinned setup-uv and get-workflow-job-id sub-actions to upstream commit 7f4a746b35c7ac614b8dbfe3eb8a4e25fd23b3a4 (the commit this version was built from, keeping the action and its sibling actions consistent) instead of @main. The VIRTUAL_ENV value written to GITHUB_ENV now goes through printf '%s' | tr -d '\n\r' first, and $GITHUB_ENV is quoted.
 
