@@ -16,11 +16,11 @@ Action **pytorch--test-infra--.github--actions--setup-linux/v20261118-220128** w
 
 ### unpinned-uses (severity: high)
 
-The composite step points to a branch, not a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Anyone who can push to that branch can change the code this action runs. Pin it to a commit SHA.
+The composite action step pulls in a reusable action by branch name instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Anyone who can push to that branch changes the code this action runs. Pin it to a commit SHA, e.g. `@<40-hex-sha> # main`.
 
 Locations:
 
-- `action.yml:90`
+- `action.yml:82`
 
 ## Iteration Notes
 
@@ -30,7 +30,7 @@ Locations:
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/setup-nvidia@main to bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c (the upstream commit this setup-linux version was built from; checked with lookup_action_sha) and kept a '# main' comment.
+Pinned pytorch/test-infra/.github/actions/setup-nvidia@main to the full commit SHA bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c (# main). That is upstream_commit, the commit this version was built from, so setup-nvidia now matches the snapshot this action came from. Current main is 4fb10c14e852de185afae6dc3584bb720ab1a074, but I didn't use it because it's newer than that snapshot. Nothing was run or tested after the edit.
 
 ### Iteration 2
 
@@ -38,5 +38,5 @@ Pinned pytorch/test-infra/.github/actions/setup-nvidia@main to bd1d492a2fc0fbc23
 
 **Notes:**
 
-In the 'Setup useful environment variables' step, RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR are now passed through printf '%s' | tr -d '\n\r' before being written to $GITHUB_ENV. The directories are still created exactly as before.
+In the 'Setup useful environment variables' step, RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR (all built from RUNNER_TEMP) now go through printf '%s' | tr -d '\n\r' before being written to $GITHUB_ENV. Directory creation is unchanged.
 
