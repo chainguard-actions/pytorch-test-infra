@@ -1,0 +1,1 @@
+# Fixture so actions/setup-python with cache: pip finds a dependency file.

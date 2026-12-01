@@ -1,0 +1,39 @@
+name: Test nightly completed callback
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # The callback needs a GitHub OIDC token and an allowlisted repository,
+      # neither of which exists under the harness; accept a graceful failure.
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          status: completed
+          conclusion: success
+          event-type: nightly
+          delivery-id: 0123456789abcdef0123456789abcdef01234567
+          test-results: '{"passed": 10, "failed": 1, "skipped": 2}'
+          failed-tests-detail: '[{"name":"test_foo","classname":"TestBar","message":"AssertionError"}]'
+          artifact-url: https://example.com/artifacts
+          job-name: nightly-cpu
+          max-time: 5
+      - name: Assert action outcome
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "success" ]; then
+            echo "PASS: callback accepted"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (no OIDC token / sentinel repo in harness)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

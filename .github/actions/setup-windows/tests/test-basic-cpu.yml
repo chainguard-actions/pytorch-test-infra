@@ -1,0 +1,98 @@
+name: Test setup-windows basic (cpu)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install shims for Windows-only tools (powershell, cygpath) and EC2 metadata curl
+        run: |
+          set -euo pipefail
+          SHIM_DIR="$HOME/winshims"
+          mkdir -p "$SHIM_DIR"
+          : > "$HOME/powershell-calls.log"
+          cat > "$SHIM_DIR/powershell" <<'EOF'
+          #!/bin/sh
+          # Fake powershell: record the invocation and succeed (Windows registry/Defender not available on Linux)
+          echo "powershell $*" >> "$HOME/powershell-calls.log"
+          exit 0
+          EOF
+          cat > "$SHIM_DIR/cygpath" <<'EOF'
+          #!/bin/sh
+          # Fake cygpath: return path unchanged
+          for a in "$@"; do last="$a"; done
+          echo "$last"
+          EOF
+          cat > "$SHIM_DIR/curl" <<'EOF'
+          #!/bin/sh
+          # Fake curl for EC2 metadata endpoint; fall through to real curl otherwise
+          out=""
+          prev=""
+          for arg in "$@"; do
+            case "$prev" in -o|--output) out="$arg" ;; esac
+            prev="$arg"
+          done
+          case "$*" in
+            *169.254.169.254/latest/api/token*) payload="fake-token-value" ;;
+            *169.254.169.254/latest/meta-data/*)
+              for a in "$@"; do last="$a"; done
+              payload="fake-${last##*/}"
+              ;;
+            *)
+              for p in /usr/bin/curl /bin/curl /usr/local/bin/curl; do
+                [ -x "$p" ] && exec "$p" "$@"
+              done
+              echo "real curl not found" >&2
+              exit 127
+              ;;
+          esac
+          if [ -n "$out" ]; then printf '%s' "$payload" > "$out"; else printf '%s' "$payload"; fi
+          exit 0
+          EOF
+          chmod +x "$SHIM_DIR/powershell" "$SHIM_DIR/cygpath" "$SHIM_DIR/curl"
+          echo "$SHIM_DIR" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: cpu
+      - name: Assert git global config set
+        run: |
+          set -u
+          for kv in "core.longpaths=true" "core.symlinks=true" "core.fsmonitor=false"; do
+            key="${kv%%=*}"; want="${kv#*=}"
+            got="$(git config --global --get "$key" || true)"
+            echo "$key: $got"
+            if [ "$got" != "$want" ]; then
+              echo "FAIL: expected $key=$want"
+              exit 1
+            fi
+          done
+          echo "PASS"
+      - name: Assert environment variables exported and directories created
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR:-}"
+          echo "RUNNER_TEST_RESULTS_DIR=${RUNNER_TEST_RESULTS_DIR:-}"
+          if [ "${RUNNER_ARTIFACT_DIR:-}" != "${RUNNER_TEMP}/artifacts" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR expected ${RUNNER_TEMP}/artifacts"
+            exit 1
+          fi
+          if [ "${RUNNER_TEST_RESULTS_DIR:-}" != "${RUNNER_TEMP}/test-results" ]; then
+            echo "FAIL: RUNNER_TEST_RESULTS_DIR expected ${RUNNER_TEMP}/test-results"
+            exit 1
+          fi
+          if [ ! -d "$RUNNER_ARTIFACT_DIR" ] || [ ! -d "$RUNNER_TEST_RESULTS_DIR" ]; then
+            echo "FAIL: directories not created"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert powershell steps were invoked
+        run: |
+          cat "$HOME/powershell-calls.log" || true
+          n=$(wc -l < "$HOME/powershell-calls.log")
+          echo "powershell invocations: $n"
+          if [ "$n" -lt 2 ]; then
+            echo "FAIL: expected both powershell steps to run"
+            exit 1
+          fi
+          echo "PASS"

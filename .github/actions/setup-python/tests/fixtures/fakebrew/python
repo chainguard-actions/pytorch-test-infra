@@ -1,0 +1,14 @@
+#!/bin/sh
+# Fake Homebrew python: supports "-m venv DIR" by creating DIR/bin/python,
+# which itself is a fake that logs its arguments (e.g. pip install -r ...).
+echo "$(basename "$0") $*" >> /tmp/fakebrew/calls.log
+if [ "$1" = "-m" ] && [ "$2" = "venv" ] && [ -n "$3" ]; then
+  mkdir -p "$3/bin"
+  {
+    echo '#!/bin/sh'
+    echo 'echo "venv-python $*" >> /tmp/fakebrew/calls.log'
+    echo 'exit 0'
+  } > "$3/bin/python"
+  chmod +x "$3/bin/python"
+fi
+exit 0

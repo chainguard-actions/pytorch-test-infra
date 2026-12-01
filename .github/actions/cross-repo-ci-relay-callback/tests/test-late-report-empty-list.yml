@@ -1,0 +1,88 @@
+name: Test late-report with an empty verdict list
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # An empty list sends nothing, so the only thing that can fail is minting
+      # the OIDC token, which is not available under act.
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          event-type: late-report
+          triage-verdict-list: '[]'
+          callback-url: http://127.0.0.1:9/never-reached
+          max-time: 2
+      - name: Assert action outcome
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "success" ]; then
+            echo "PASS: empty late report succeeded without sending anything"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (OIDC token not available in harness)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+      - name: Validate the shipped callback script directly
+        run: |
+          SCRIPT="$GITHUB_WORKSPACE/report_callback.py"
+          if [ ! -f "$SCRIPT" ]; then
+            SCRIPT="$(find "$GITHUB_WORKSPACE" -name report_callback.py -not -path '*/tests/*' | head -1)"
+          fi
+          if [ -z "$SCRIPT" ] || [ ! -f "$SCRIPT" ]; then
+            echo "SKIP: report_callback.py not found"
+            exit 0
+          fi
+          echo "script: $SCRIPT"
+
+          # Empty late report: succeeds without network.
+          out="$(EVENT_TYPE_OVERRIDE=late-report TRIAGE_VERDICT_LIST='[]' \
+                 OIDC_TOKEN=x CALLBACK_URL=http://127.0.0.1:9 python3 "$SCRIPT" 2>&1)"
+          rc=$?
+          echo "rc=$rc out=$out"
+          if [ $rc -ne 0 ] || ! echo "$out" | grep -q "no reports to send"; then
+            echo "FAIL: empty late report should succeed with 'no reports to send'"
+            exit 1
+          fi
+
+          # Late report with no list: error.
+          set +e
+          out="$(EVENT_TYPE_OVERRIDE=late-report OIDC_TOKEN=x CALLBACK_URL=http://127.0.0.1:9 \
+                 python3 "$SCRIPT" 2>&1)"
+          rc=$?
+          echo "rc=$rc out=$out"
+          if [ $rc -eq 0 ] || ! echo "$out" | grep -q "needs 'triage-verdict-list'"; then
+            echo "FAIL: missing list should be rejected"
+            exit 1
+          fi
+
+          # Late report list that is not an array: error.
+          out="$(EVENT_TYPE_OVERRIDE=late-report TRIAGE_VERDICT_LIST='{"a":1}' \
+                 OIDC_TOKEN=x CALLBACK_URL=http://127.0.0.1:9 python3 "$SCRIPT" 2>&1)"
+          rc=$?
+          echo "rc=$rc out=$out"
+          if [ $rc -eq 0 ] || ! echo "$out" | grep -q "must be a JSON array"; then
+            echo "FAIL: non-array list should be rejected"
+            exit 1
+          fi
+
+          # Late report from a file containing an empty array.
+          echo '[]' > /tmp/verdicts.json
+          out="$(EVENT_TYPE_OVERRIDE=late-report TRIAGE_VERDICT_LIST='@/tmp/verdicts.json' \
+                 OIDC_TOKEN=x CALLBACK_URL=http://127.0.0.1:9 python3 "$SCRIPT" 2>&1)"
+          rc=$?
+          echo "rc=$rc out=$out"
+          if [ $rc -ne 0 ] || ! echo "$out" | grep -q "no reports to send"; then
+            echo "FAIL: @file empty late report should succeed"
+            exit 1
+          fi
+          echo "PASS"

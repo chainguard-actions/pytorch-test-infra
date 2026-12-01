@@ -1,0 +1,46 @@
+name: Test basic venv creation (mocked macOS + Homebrew)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake Homebrew and macOS platform shim
+        run: |
+          rm -rf /tmp/fakebrew
+          mkdir -p /tmp/fakebrew/bin /tmp/fakebrew/brewbin
+          : > /tmp/fakebrew/calls.log
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fakebrew/brew" /tmp/fakebrew/brewbin/brew
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fakebrew/python" /tmp/fakebrew/bin/python3.12
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-darwin.js" /tmp/fake-darwin.js
+          chmod +x /tmp/fakebrew/brewbin/brew /tmp/fakebrew/bin/python3.12
+          echo "/tmp/fakebrew/brewbin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        env:
+          NODE_OPTIONS: --require /tmp/fake-darwin.js
+        with:
+          python-version: "3.12"
+      - name: Assert venv created and exported
+        run: |
+          echo "VENV_PATH: $VENV_PATH"
+          echo "RUNNER_TEMP: $RUNNER_TEMP"
+          echo "calls:"; cat /tmp/fakebrew/calls.log
+          case "$VENV_PATH" in
+            "$RUNNER_TEMP"/venv-3.12-*) ;;
+            *) echo "FAIL: VENV_PATH not of form \$RUNNER_TEMP/venv-3.12-<ts>"; exit 1 ;;
+          esac
+          if [ ! -x "$VENV_PATH/bin/python" ]; then
+            echo "FAIL: venv python not found"; exit 1
+          fi
+          if [ "$(command -v python)" != "$VENV_PATH/bin/python" ]; then
+            echo "FAIL: venv bin not first on PATH: $(command -v python)"; exit 1
+          fi
+          grep -q "^brew update" /tmp/fakebrew/calls.log || { echo "FAIL: brew update not run"; exit 1; }
+          grep -q "^brew install python@3.12$" /tmp/fakebrew/calls.log || { echo "FAIL: brew install python@3.12 not run"; exit 1; }
+          grep -q "^python3.12 -m venv $VENV_PATH$" /tmp/fakebrew/calls.log || { echo "FAIL: venv not created with python3.12"; exit 1; }
+          if grep -q "^venv-python" /tmp/fakebrew/calls.log; then
+            echo "FAIL: pip install should not run without requirements file"; exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,45 @@
+name: Test unparseable metrics file skips upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure jq is available
+        run: |
+          if ! command -v jq >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y jq || apt-get update && apt-get install -y jq
+          fi
+      - name: Install fake aws CLI
+        run: |
+          mkdir -p /tmp/fake-aws-bin
+          rm -f /tmp/aws-args.txt
+          cat > /tmp/fake-aws-bin/aws <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-args.txt
+          exit 0
+          EOF
+          chmod +x /tmp/fake-aws-bin/aws
+          echo "/tmp/fake-aws-bin" >> "$GITHUB_PATH"
+      - name: Create truncated metrics file
+        run: |
+          printf '[{"type": "result", "duration_ms": 1' > "$RUNNER_TEMP/bad.json"
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/bad.json
+      - name: Assert step succeeded and aws not called
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          if [ -f /tmp/aws-args.txt ]; then
+            echo "FAIL: aws should not have been called: $(cat /tmp/aws-args.txt)"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,41 @@
+name: Test default with no ssh sessions
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker and who
+        run: |
+          FAKE="$RUNNER_TEMP/fakebin"
+          mkdir -p "$FAKE"
+          LOG="$RUNNER_TEMP/docker-calls.log"
+          : > "$LOG"
+          cat > "$FAKE/docker" <<EOF
+          #!/bin/sh
+          echo "\$*" >> "$LOG"
+          if [ "\$1" = "ps" ]; then echo "abc123"; fi
+          exit 0
+          EOF
+          cat > "$FAKE/who" <<EOF
+          #!/bin/sh
+          echo "who-called" >> "$RUNNER_TEMP/who-calls.log"
+          EOF
+          chmod +x "$FAKE/docker" "$FAKE/who"
+          echo "$FAKE" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert who was checked once and docker cleanup ran
+        run: |
+          LOG="$RUNNER_TEMP/docker-calls.log"
+          echo "docker calls:"; cat "$LOG"
+          COUNT=$(wc -l < "$RUNNER_TEMP/who-calls.log" 2>/dev/null || echo 0)
+          echo "who calls: $COUNT"
+          if [ "$COUNT" -ne 1 ]; then
+            echo "FAIL: expected who to be called exactly once"
+            exit 1
+          fi
+          grep -qx "stop abc123" "$LOG" || { echo "FAIL: docker stop not called"; exit 1; }
+          grep -qx "system prune -af" "$LOG" || { echo "FAIL: prune not called"; exit 1; }
+          echo "PASS"

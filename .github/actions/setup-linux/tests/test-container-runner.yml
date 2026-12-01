@@ -1,0 +1,81 @@
+name: Test container runner setup
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Mark as container runner and install fakes
+        run: |
+          set -eu
+          touch /.incontainer 2>/dev/null || sudo touch /.incontainer
+          ls -la /.incontainer
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          LOGDIR="$RUNNER_TEMP/fakelogs"
+          mkdir -p "$FAKEBIN" "$LOGDIR"
+          : > "$LOGDIR/docker.log"
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+
+          cat > "$FAKEBIN/aws" <<EOF
+          #!/bin/bash
+          case "\$*" in
+            "sts get-caller-identity"*)
+              printf '{\n    "Account": "123456789012"\n}\n' ;;
+            "ecr get-login-password"*) echo "fake-ecr-password" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+
+          cat > "$FAKEBIN/docker" <<EOF
+          #!/bin/bash
+          echo "docker \$*" >> "$LOGDIR/docker.log"
+          if [ "\$1" = login ]; then cat >/dev/null; echo "Login Succeeded"; fi
+          exit 0
+          EOF
+
+          cat > "$FAKEBIN/curl" <<EOF
+          #!/bin/bash
+          case "\$*" in
+            *169.254.169.254*) echo "fake"; exit 0 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+
+          cat > "$FAKEBIN/sudo" <<'EOF'
+          #!/bin/bash
+          exec "$@"
+          EOF
+
+          chmod +x "$FAKEBIN"/*
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+
+      - id: action
+        uses: .
+
+      - name: Assert container-runner behavior
+        run: |
+          LOG="$RUNNER_TEMP/fakelogs/docker.log"
+          cat "$LOG"
+          if grep -q "system prune" "$LOG"; then
+            echo "FAIL: docker prune should be skipped in container runner"; exit 1
+          fi
+          if grep -q "^docker version" "$LOG"; then
+            echo "FAIL: docker start check should be skipped in container runner"; exit 1
+          fi
+          grep -q "docker login" "$LOG" || { echo "FAIL: ECR login missing"; exit 1; }
+          if ls /dev/nvidia[0-9] >/dev/null 2>&1; then
+            echo "GPU present; skipping GPU_FLAG absence check"
+          elif [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG set without GPU: $GPU_FLAG"; exit 1
+          fi
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL: artifact dir missing"; exit 1; }
+          [ -d "$RUNNER_TEST_RESULTS_DIR" ] || { echo "FAIL: test results dir missing"; exit 1; }
+          [ -d "$RUNNER_DOCS_DIR" ] || { echo "FAIL: docs dir missing"; exit 1; }
+          echo "PASS"
+
+      - name: Cleanup marker
+        if: always()
+        run: rm -f /.incontainer 2>/dev/null || sudo rm -f /.incontainer || true

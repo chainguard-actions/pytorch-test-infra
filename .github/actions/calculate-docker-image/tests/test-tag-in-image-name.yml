@@ -1,0 +1,50 @@
+name: Test image name with tag becomes tag prefix
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws and docker CLIs
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/aws" <<'EOF'
+          #!/bin/sh
+          echo "fake-password"
+          exit 0
+          EOF
+          cat > "$RUNNER_TEMP/fakebin/docker" <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/fake-docker.log
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/aws" "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f /tmp/fake-build-args.txt /tmp/fake-docker.log
+      - id: action
+        uses: .
+        with:
+          docker-image-name: my-image:mytag
+          docker-build-dir: tests/fixtures/docker
+          docker-registry: example.registry.local
+          repo-name: test-repo
+          always-rebuild: "true"
+      - name: Assert tag prefix applied
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          HASH=$(git rev-parse HEAD:tests/fixtures/docker)
+          EXPECTED="example.registry.local/test-repo/my-image:mytag-${HASH}"
+          echo "actual: $ACTUAL"
+          echo "expected: $EXPECTED"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL: docker-image mismatch"
+            exit 1
+          fi
+          echo "build args:"; cat /tmp/fake-build-args.txt || true
+          if ! grep -qF -- "my-image:mytag -t ${EXPECTED}" /tmp/fake-build-args.txt; then
+            echo "FAIL: build script not invoked with expected args"
+            exit 1
+          fi
+          echo "PASS"

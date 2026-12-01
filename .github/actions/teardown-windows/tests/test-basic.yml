@@ -1,0 +1,80 @@
+name: Test basic teardown (no ssh sessions)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+      POWERSHELL_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide a 'powershell' shim (pwsh + Windows CIM stubs) on Linux
+        run: |
+          set -euo pipefail
+          PWSH="$(command -v pwsh || true)"
+          if [ -z "$PWSH" ]; then
+            case "$(uname -m)" in
+              aarch64|arm64) ARCH=arm64 ;;
+              *) ARCH=x64 ;;
+            esac
+            mkdir -p /tmp/pwsh
+            curl -sSfL -o /tmp/pwsh.tar.gz \
+              "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/powershell-7.4.6-linux-${ARCH}.tar.gz"
+            tar -xzf /tmp/pwsh.tar.gz -C /tmp/pwsh
+            chmod +x /tmp/pwsh/pwsh
+            PWSH=/tmp/pwsh/pwsh
+          fi
+          echo "$PWSH" > /tmp/pwsh-path
+          cat > /tmp/ps-stubs.ps1 <<'EOF'
+          # Stubs for Windows-only CIM cmdlets. Each Get-CimInstance call is
+          # counted; while the call count is below FAKE_SSH_ROUNDS a fake
+          # logged-on user is returned.
+          function Get-CimInstance {
+              $f = '/tmp/cim-calls'
+              $n = 0
+              if (Test-Path $f) { $n = [int](Get-Content $f) }
+              $n++
+              Set-Content -Path $f -Value $n
+              $rounds = 0
+              if ($env:FAKE_SSH_ROUNDS) { $rounds = [int]$env:FAKE_SSH_ROUNDS }
+              if ($n -le $rounds) { [pscustomobject]@{ Name = 'testuser' } }
+          }
+          function Get-CimAssociatedInstance { process { $_ } }
+          EOF
+          mkdir -p /tmp/shim-bin
+          cat > /tmp/shim-bin/powershell <<'EOF'
+          #!/bin/bash
+          script=""
+          for a in "$@"; do
+            a="${a#\'}"; a="${a%\'}"
+            case "$a" in *.ps1) script="$a" ;; esac
+          done
+          if [ -z "$script" ]; then
+            for a in "$@"; do last="$a"; done
+            last="${last#\'}"; last="${last%\'}"
+            script="$last"
+          fi
+          exec "$(cat /tmp/pwsh-path)" -NoProfile -NonInteractive -Command ". '/tmp/ps-stubs.ps1'; . '$script'"
+          EOF
+          chmod +x /tmp/shim-bin/powershell
+          rm -f /tmp/cim-calls
+          echo /tmp/shim-bin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert teardown completed
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          CALLS="$(cat /tmp/cim-calls 2>/dev/null || echo 0)"
+          echo "CIM calls: $CALLS"
+          if [ "$CALLS" -ne 1 ]; then
+            echo "FAIL: expected exactly 1 session check when no sessions are active"
+            exit 1
+          fi
+          echo "PASS"

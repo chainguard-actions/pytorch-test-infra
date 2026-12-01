@@ -1,0 +1,120 @@
+name: Test basic host runner setup
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install fake aws/docker/curl/sudo/lspci on PATH
+        run: |
+          set -eu
+          rm -f /.inarc /.incontainer 2>/dev/null || sudo rm -f /.inarc /.incontainer || true
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          LOGDIR="$RUNNER_TEMP/fakelogs"
+          mkdir -p "$FAKEBIN" "$LOGDIR"
+          : > "$LOGDIR/docker.log"
+          : > "$LOGDIR/aws.log"
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+
+          cat > "$FAKEBIN/aws" <<EOF
+          #!/bin/bash
+          echo "aws \$*" >> "$LOGDIR/aws.log"
+          case "\$*" in
+            "sts get-caller-identity"*)
+              printf '{\n    "UserId": "AIDAFAKE",\n    "Account": "123456789012",\n    "Arn": "arn:aws:iam::123456789012:user/fake"\n}\n'
+              ;;
+            "ecr get-login-password"*)
+              echo "fake-ecr-password"
+              ;;
+            *) exit 1 ;;
+          esac
+          EOF
+
+          cat > "$FAKEBIN/docker" <<EOF
+          #!/bin/bash
+          echo "docker \$*" >> "$LOGDIR/docker.log"
+          case "\$1" in
+            login)
+              cat > "$LOGDIR/docker-login-stdin"
+              echo "Login Succeeded"
+              ;;
+            version|stop|system) exit 0 ;;
+            ps) exit 0 ;;
+            *) exit 0 ;;
+          esac
+          EOF
+
+          cat > "$FAKEBIN/curl" <<EOF
+          #!/bin/bash
+          case "\$*" in
+            *169.254.169.254/latest/api/token*) echo "fake-token"; exit 0 ;;
+            *169.254.169.254/latest/meta-data/*)
+              for a in "\$@"; do last="\$a"; done
+              echo "fake-\${last##*/}"; exit 0 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+
+          cat > "$FAKEBIN/sudo" <<'EOF'
+          #!/bin/bash
+          exec "$@"
+          EOF
+
+          cat > "$FAKEBIN/lspci" <<'EOF'
+          #!/bin/bash
+          echo "00:00.0 Host bridge: Fake Corporation"
+          EOF
+
+          chmod +x "$FAKEBIN"/*
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+
+      - id: action
+        uses: .
+
+      - name: Assert environment variables and directories
+        run: |
+          set -u
+          fail=0
+          for v in RUNNER_ARTIFACT_DIR RUNNER_TEST_RESULTS_DIR RUNNER_DOCS_DIR; do
+            val="${!v:-}"
+            echo "$v=$val"
+            if [ -z "$val" ]; then echo "FAIL: $v not set"; fail=1; continue; fi
+            if [ ! -d "$val" ]; then echo "FAIL: $val is not a directory"; fail=1; fi
+          done
+          [ "${RUNNER_ARTIFACT_DIR:-}" = "$RUNNER_TEMP/artifacts" ] || { echo "FAIL: artifact dir path"; fail=1; }
+          [ "${RUNNER_TEST_RESULTS_DIR:-}" = "$RUNNER_TEMP/test-results" ] || { echo "FAIL: test-results dir path"; fail=1; }
+          [ "${RUNNER_DOCS_DIR:-}" = "$RUNNER_TEMP/docs" ] || { echo "FAIL: docs dir path"; fail=1; }
+          if [ -n "${GPU_FLAG:-}" ]; then echo "FAIL: GPU_FLAG unexpectedly set: $GPU_FLAG"; fail=1; fi
+          [ "$fail" = 0 ] || exit 1
+          echo "PASS"
+
+      - name: Assert github env file preserved
+        run: |
+          F="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          echo "file: $F"
+          if [ ! -s "$F" ]; then echo "FAIL: $F missing or empty"; exit 1; fi
+          grep -q '^GITHUB' "$F" || { echo "FAIL: no GITHUB vars"; exit 1; }
+          grep -q '^RUNNER' "$F" || { echo "FAIL: no RUNNER vars"; exit 1; }
+          echo "PASS"
+
+      - name: Assert ECR login performed with expected registry and password
+        run: |
+          LOG="$RUNNER_TEMP/fakelogs/docker.log"
+          cat "$LOG"
+          grep -q -- "docker login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com" "$LOG" \
+            || { echo "FAIL: docker login not called as expected"; exit 1; }
+          PW="$(cat "$RUNNER_TEMP/fakelogs/docker-login-stdin")"
+          echo "password via stdin: $PW"
+          [ "$PW" = "fake-ecr-password" ] || { echo "FAIL: wrong password on stdin"; exit 1; }
+          grep -q "ecr get-login-password --region us-east-1" "$RUNNER_TEMP/fakelogs/aws.log" \
+            || { echo "FAIL: aws ecr get-login-password not called"; exit 1; }
+          echo "PASS"
+
+      - name: Assert docker cleanup ran on host runner
+        run: |
+          LOG="$RUNNER_TEMP/fakelogs/docker.log"
+          grep -q "docker system prune -af" "$LOG" || { echo "FAIL: docker system prune not run"; exit 1; }
+          grep -q "docker stop" "$LOG" || { echo "FAIL: docker stop not run"; exit 1; }
+          echo "PASS"

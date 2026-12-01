@@ -1,0 +1,55 @@
+name: Test retry on connection-phase failure
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker CLI on PATH (fails to connect once)
+        run: |
+          mkdir -p /tmp/fakedocker/bin
+          rm -f /tmp/fakedocker/*.log /tmp/fakedocker/*.txt /tmp/fakedocker/count
+          cat > /tmp/fakedocker/bin/docker <<'EOF'
+          #!/usr/bin/env bash
+          d=/tmp/fakedocker
+          printf '%s\n' "$*" >> "$d/calls.log"
+          if [ "$1" = "buildx" ] && [ "$2" = "build" ]; then
+            n=$(( $(cat "$d/count" 2>/dev/null || echo 0) + 1 ))
+            echo "$n" > "$d/count"
+            if [ "$n" -eq 1 ]; then
+              echo "ERROR: failed to dial gRPC: connection refused" >&2
+              exit 1
+            fi
+            echo "#1 [internal] load build definition from Dockerfile"
+            exit 0
+          fi
+          exit 0
+          EOF
+          chmod +x /tmp/fakedocker/bin/docker
+          echo "/tmp/fakedocker/bin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/example/retry:1
+          connect-attempts: '5'
+          connect-delay: '0'
+      - name: Assert build retried and succeeded
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME image: $IMAGE count: $(cat /tmp/fakedocker/count)"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          if [ "$(cat /tmp/fakedocker/count)" != "2" ]; then
+            echo "FAIL: expected exactly 2 build attempts"
+            exit 1
+          fi
+          if [ "$IMAGE" != "ghcr.io/example/retry:1" ]; then
+            echo "FAIL: unexpected image output"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,48 @@
+name: Test waiting for ssh sessions to drain
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker and who (session present on first call only)
+        run: |
+          FAKE="$RUNNER_TEMP/fakebin"
+          mkdir -p "$FAKE"
+          LOG="$RUNNER_TEMP/docker-calls.log"
+          WHO_LOG="$RUNNER_TEMP/who-calls.log"
+          : > "$LOG"
+          : > "$WHO_LOG"
+          cat > "$FAKE/docker" <<EOF
+          #!/bin/sh
+          echo "\$*" >> "$LOG"
+          exit 0
+          EOF
+          cat > "$FAKE/who" <<EOF
+          #!/bin/sh
+          echo "call" >> "$WHO_LOG"
+          n=\$(wc -l < "$WHO_LOG")
+          if [ "\$n" -le 1 ]; then echo "someone pts/0"; fi
+          EOF
+          chmod +x "$FAKE/docker" "$FAKE/who"
+          echo "$FAKE" >> "$GITHUB_PATH"
+          date +%s > "$RUNNER_TEMP/start"
+      - id: action
+        uses: .
+      - name: Assert runner waited until sessions drained
+        run: |
+          START=$(cat "$RUNNER_TEMP/start")
+          ELAPSED=$(( $(date +%s) - START ))
+          COUNT=$(wc -l < "$RUNNER_TEMP/who-calls.log")
+          echo "who calls: $COUNT, elapsed: ${ELAPSED}s"
+          if [ "$COUNT" -ne 2 ]; then
+            echo "FAIL: expected who to be called twice"
+            exit 1
+          fi
+          if [ "$ELAPSED" -lt 4 ]; then
+            echo "FAIL: expected at least one 5s sleep"
+            exit 1
+          fi
+          grep -qx "system prune -af" "$RUNNER_TEMP/docker-calls.log" || { echo "FAIL: prune not called"; exit 1; }
+          echo "PASS"

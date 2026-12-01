@@ -1,0 +1,31 @@
+name: Test chown whole workspace
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          directory: ${{ github.workspace }}
+          ALPINE_IMAGE: alpine:3.20
+      - name: Assert action succeeded and workspace still usable
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          OWNER="$(stat -c '%u' "$GITHUB_WORKSPACE")"
+          echo "workspace owner: $OWNER, current uid: $(id -u)"
+          if [ "$OWNER" != "$(id -u)" ]; then
+            echo "FAIL: workspace not owned by current user"
+            exit 1
+          fi
+          touch "$GITHUB_WORKSPACE/write-check" || { echo "FAIL: workspace not writable"; exit 1; }
+          rm -f "$GITHUB_WORKSPACE/write-check"
+          echo "PASS"

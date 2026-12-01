@@ -1,0 +1,52 @@
+name: Test custom stable-branch does not get pushed when lookup fails
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          repository: octocat/Hello-World
+          stable-branch: viable/custom-test
+          requires: '["lint"]'
+          secret-bot-token: ${{ github.token }}
+          clickhouse-url: http://127.0.0.1:1
+          clickhouse-username: user
+          clickhouse-password: pass
+      - name: Assert no stable branch was created locally or remotely
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          PUSH: ${{ steps.action.outputs.push_result }}
+          TIME: ${{ steps.action.outputs.time }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "push: $PUSH"
+          echo "time: $TIME"
+          if [ ! -d "$GITHUB_WORKSPACE/octocat/Hello-World/.git" ]; then
+            echo "FAIL: expected repository checked out at octocat/Hello-World"
+            exit 1
+          fi
+          if [ "$OUTCOME" = "failure" ]; then
+            if [ -n "$PUSH" ] || [ -n "$TIME" ]; then
+              echo "FAIL: push step should not have run"
+              exit 1
+            fi
+            if git -C "$GITHUB_WORKSPACE/octocat/Hello-World" branch -a | grep -q 'viable/custom-test'; then
+              echo "FAIL: custom stable branch unexpectedly exists"
+              exit 1
+            fi
+            echo "PASS: failed gracefully, nothing pushed"
+          elif [ "$OUTCOME" = "success" ]; then
+            if [ -z "$TIME" ]; then
+              echo "FAIL: succeeded but no time output"
+              exit 1
+            fi
+            echo "PASS"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

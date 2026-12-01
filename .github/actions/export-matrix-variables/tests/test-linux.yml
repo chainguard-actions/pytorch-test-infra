@@ -1,0 +1,34 @@
+name: Test linux target (no quotes)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install helper script where the action expects it
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/test-infra/.github/scripts"
+          cp "$GITHUB_WORKSPACE/tests/fixtures/export_matrix_variables.py" \
+             "$GITHUB_WORKSPACE/test-infra/.github/scripts/export_matrix_variables.py"
+          rm -f "$RUNNER_TEMP/github_env_$GITHUB_RUN_ID" "$RUNNER_TEMP/matrix_to_export.json"
+      - id: action
+        uses: .
+        with:
+          binary-matrix: '{"python_version": "3.10", "gpu_arch_type": "cuda"}'
+          target-os: linux
+      - name: Assert matrix json written
+        run: |
+          f="$RUNNER_TEMP/matrix_to_export.json"
+          cat "$f" || { echo "FAIL: $f missing"; exit 1; }
+          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['python_version']=='3.10' and d['gpu_arch_type']=='cuda'" "$f" \
+            || { echo "FAIL: json content wrong"; exit 1; }
+          echo "PASS"
+      - name: Assert env file has unquoted values
+        run: |
+          f="$RUNNER_TEMP/github_env_$GITHUB_RUN_ID"
+          echo "--- $f"; cat "$f" || { echo "FAIL: env file missing"; exit 1; }
+          grep -qx 'PYTHON_VERSION=3.10' "$f" || { echo "FAIL: PYTHON_VERSION line missing"; exit 1; }
+          grep -qx 'GPU_ARCH_TYPE=cuda' "$f" || { echo "FAIL: GPU_ARCH_TYPE line missing"; exit 1; }
+          if grep -q '"' "$f"; then echo "FAIL: linux values should not be quoted"; exit 1; fi
+          echo "PASS"

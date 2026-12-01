@@ -1,0 +1,49 @@
+name: Test genuine build error is not retried
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker CLI on PATH (fails after build started)
+        run: |
+          mkdir -p /tmp/fakedocker/bin
+          rm -f /tmp/fakedocker/*.log /tmp/fakedocker/*.txt /tmp/fakedocker/count
+          cat > /tmp/fakedocker/bin/docker <<'EOF'
+          #!/usr/bin/env bash
+          d=/tmp/fakedocker
+          printf '%s\n' "$*" >> "$d/calls.log"
+          if [ "$1" = "buildx" ] && [ "$2" = "build" ]; then
+            n=$(( $(cat "$d/count" 2>/dev/null || echo 0) + 1 ))
+            echo "$n" > "$d/count"
+            echo "#1 [internal] load build definition from Dockerfile"
+            echo "#5 [2/3] RUN make"
+            echo "ERROR: failed to dial upstream during RUN step" >&2
+            exit 3
+          fi
+          exit 0
+          EOF
+          chmod +x /tmp/fakedocker/bin/docker
+          echo "/tmp/fakedocker/bin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          tags: ghcr.io/example/broken:1
+          connect-attempts: '5'
+          connect-delay: '0'
+      - name: Assert failure with a single attempt
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME count: $(cat /tmp/fakedocker/count)"
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: expected failure"
+            exit 1
+          fi
+          if [ "$(cat /tmp/fakedocker/count)" != "1" ]; then
+            echo "FAIL: build error should not be retried"
+            exit 1
+          fi
+          echo "PASS"

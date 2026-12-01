@@ -1,0 +1,2 @@
+# Minimal fixture requirements for the TD scorer setup test
+packaging

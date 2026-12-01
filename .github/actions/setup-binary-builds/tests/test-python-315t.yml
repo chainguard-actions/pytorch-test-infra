@@ -1,0 +1,50 @@
+name: Test free-threaded python 3.15t (conda-forge, no openssl pin)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      REPOSITORY: actions/checkout
+      REF: main
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake conda
+        run: |
+          set -eux
+          if [ -w /usr/local/bin ]; then SUDO=""; else SUDO="sudo"; fi
+          $SUDO install -m 0755 "$GITHUB_WORKSPACE/tests/fixtures/fake-conda.sh" /usr/local/bin/conda
+          echo "/usr/local/bin" >> "$GITHUB_PATH"
+          rm -f /tmp/fake-conda.log /tmp/fake-conda-create.log
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: main
+          submodules: "false"
+          python-version: "3.15t"
+          cuda-version: cu128
+          arch: x86_64
+      - name: Assert ARTIFACT_NAME
+        run: |
+          echo "actual: ${ARTIFACT_NAME:-}"
+          if [ "${ARTIFACT_NAME:-}" != "actions_checkout_main_3.15t_cu128_x86_64" ]; then
+            echo "FAIL: expected 'actions_checkout_main_3.15t_cu128_x86_64'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert conda create uses python 3.15, freethreading, conda-forge, no openssl pin
+        run: |
+          LAST="$(tail -n 1 /tmp/fake-conda-create.log)"
+          echo "last create: $LAST"
+          for want in "python=3.15 " "python-freethreading" "-c conda-forge"; do
+            if ! echo "$LAST " | grep -qF -- "$want"; then
+              echo "FAIL: missing '$want'"
+              exit 1
+            fi
+          done
+          if echo "$LAST" | grep -q "openssl="; then
+            echo "FAIL: openssl pin should be cleared for 3.15"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,58 @@
+name: Test S3 upload failure is best-effort
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure jq is available
+        run: |
+          if ! command -v jq >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y jq || apt-get update && apt-get install -y jq
+          fi
+      - name: Install failing fake aws CLI
+        run: |
+          mkdir -p /tmp/fake-aws-bin
+          rm -f /tmp/aws-args.txt
+          cat > /tmp/fake-aws-bin/aws <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-args.txt
+          echo "simulated upload failure" >&2
+          exit 1
+          EOF
+          chmod +x /tmp/fake-aws-bin/aws
+          echo "/tmp/fake-aws-bin" >> "$GITHUB_PATH"
+      - name: Create metrics file (result with partial/odd fields)
+        run: |
+          echo '[{"type":"result","duration_ms":"500","num_turns":"oops","usage":{"input_tokens":5},"modelUsage":"not-an-object"}]' > "$RUNNER_TEMP/claude.json"
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/claude.json
+      - name: Assert step succeeded despite upload failure
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          if [ ! -f /tmp/aws-args.txt ]; then
+            echo "FAIL: aws should have been attempted"
+            exit 1
+          fi
+          echo "aws args: $(cat /tmp/aws-args.txt)"
+          case "$(cat /tmp/aws-args.txt)" in
+            "s3 cp /tmp/claude_usage.json s3://ossci-raw-job-status/claude_code_usage/"*) ;;
+            *) echo "FAIL: default bucket/prefix not used"; exit 1 ;;
+          esac
+          P=/tmp/claude_usage.json
+          cat "$P"
+          [ "$(jq -r .duration_ms "$P")" = "500" ] || { echo "FAIL: duration_ms"; exit 1; }
+          [ "$(jq -r .num_turns "$P")" = "0" ] || { echo "FAIL: num_turns"; exit 1; }
+          [ "$(jq -r .input_tokens "$P")" = "5" ] || { echo "FAIL: input_tokens"; exit 1; }
+          [ "$(jq -r .output_tokens "$P")" = "0" ] || { echo "FAIL: output_tokens"; exit 1; }
+          [ "$(jq -r .model "$P")" = "" ] || { echo "FAIL: model"; exit 1; }
+          echo "PASS"

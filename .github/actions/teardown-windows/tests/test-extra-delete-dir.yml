@@ -1,0 +1,74 @@
+name: Test teardown with extra-delete-dir input
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+      POWERSHELL_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide a 'powershell' shim (pwsh + Windows CIM stubs) on Linux
+        run: |
+          set -euo pipefail
+          PWSH="$(command -v pwsh || true)"
+          if [ -z "$PWSH" ]; then
+            case "$(uname -m)" in
+              aarch64|arm64) ARCH=arm64 ;;
+              *) ARCH=x64 ;;
+            esac
+            mkdir -p /tmp/pwsh
+            curl -sSfL -o /tmp/pwsh.tar.gz \
+              "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/powershell-7.4.6-linux-${ARCH}.tar.gz"
+            tar -xzf /tmp/pwsh.tar.gz -C /tmp/pwsh
+            chmod +x /tmp/pwsh/pwsh
+            PWSH=/tmp/pwsh/pwsh
+          fi
+          echo "$PWSH" > /tmp/pwsh-path
+          cat > /tmp/ps-stubs.ps1 <<'EOF'
+          function Get-CimInstance {
+              $f = '/tmp/cim-calls'
+              $n = 0
+              if (Test-Path $f) { $n = [int](Get-Content $f) }
+              $n++
+              Set-Content -Path $f -Value $n
+          }
+          function Get-CimAssociatedInstance { process { $_ } }
+          EOF
+          mkdir -p /tmp/shim-bin
+          cat > /tmp/shim-bin/powershell <<'EOF'
+          #!/bin/bash
+          script=""
+          for a in "$@"; do
+            a="${a#\'}"; a="${a%\'}"
+            case "$a" in *.ps1) script="$a" ;; esac
+          done
+          if [ -z "$script" ]; then
+            for a in "$@"; do last="$a"; done
+            last="${last#\'}"; last="${last%\'}"
+            script="$last"
+          fi
+          exec "$(cat /tmp/pwsh-path)" -NoProfile -NonInteractive -Command ". '/tmp/ps-stubs.ps1'; . '$script'"
+          EOF
+          chmod +x /tmp/shim-bin/powershell
+          rm -f /tmp/cim-calls
+          echo /tmp/shim-bin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          extra-delete-dir: /tmp/some-extra-dir
+      - name: Assert teardown completed
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          if [ ! -f /tmp/cim-calls ]; then
+            echo "FAIL: session drain step did not run"
+            exit 1
+          fi
+          echo "PASS"

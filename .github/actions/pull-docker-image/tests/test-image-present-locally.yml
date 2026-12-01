@@ -1,0 +1,22 @@
+name: Test skips pull when image present locally
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      FAKE_IMAGE_PRESENT: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mocks
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-mocks.sh"
+      - id: action
+        uses: .
+        with:
+          docker-image: example.com/repo/image:present
+      - name: Assert no pull happened
+        run: |
+          cat "$FAKE_LOG"
+          grep -q "docker inspect --type=image example.com/repo/image:present" "$FAKE_LOG" || { echo "FAIL: local inspect not called"; exit 1; }
+          if grep -q "^docker pull" "$FAKE_LOG"; then echo "FAIL: pull should be skipped"; exit 1; fi
+          echo "PASS"

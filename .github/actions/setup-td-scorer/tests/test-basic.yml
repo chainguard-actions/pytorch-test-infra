@@ -1,0 +1,58 @@
+name: Test basic TD scorer setup
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure tools/torchci exists (use fixture if repo lacks it)
+        run: |
+          if [ -f "$GITHUB_WORKSPACE/tools/torchci/requirements.txt" ]; then
+            echo "Using real tools/torchci from repository"
+            echo "USING_FIXTURE=false" >> "$GITHUB_ENV"
+          else
+            echo "tools/torchci not present; installing fixture"
+            mkdir -p "$GITHUB_WORKSPACE/tools"
+            rm -rf "$GITHUB_WORKSPACE/tools/torchci"
+            cp -r "$GITHUB_WORKSPACE/tests/fixtures/torchci" "$GITHUB_WORKSPACE/tools/torchci"
+            echo "USING_FIXTURE=true" >> "$GITHUB_ENV"
+          fi
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          VER="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $VER"
+          if [ "$VER" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert tools/torchci installed in editable mode
+        run: |
+          python -m pip list -e --format=json > /tmp/editable.json
+          cat /tmp/editable.json
+          python - <<'EOF'
+          import json, os, sys
+          data = json.load(open("/tmp/editable.json"))
+          target = os.path.realpath(os.path.join(os.environ["GITHUB_WORKSPACE"], "tools", "torchci"))
+          for pkg in data:
+              loc = pkg.get("editable_project_location") or pkg.get("location") or ""
+              if os.path.realpath(loc) == target:
+                  print("PASS: editable install found:", pkg["name"], loc)
+                  sys.exit(0)
+          print("FAIL: no editable install pointing at", target)
+          sys.exit(1)
+          EOF
+      - name: Assert fixture package importable and requirements installed
+        if: env.USING_FIXTURE == 'true'
+        run: |
+          OUT="$(python -c 'import torchci_fixture; print(torchci_fixture.MARKER)')"
+          echo "import result: $OUT"
+          if [ "$OUT" != "torchci-fixture-ok" ]; then
+            echo "FAIL: fixture package not importable"
+            exit 1
+          fi
+          python -c 'import packaging' || { echo "FAIL: requirement 'packaging' not installed"; exit 1; }
+          echo "PASS"

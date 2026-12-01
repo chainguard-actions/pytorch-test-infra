@@ -1,0 +1,30 @@
+name: Test free-threaded python suffix preserved
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Check out pkg-helpers (expected at $GITHUB_WORKSPACE/test-infra)
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: pytorch/test-infra
+          path: test-infra
+          sparse-checkout: tools/pkg-helpers
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: main
+          python-version: '3.13t'
+          cuda-version: cpu
+          arch: x86_64
+      - name: Assert ARTIFACT_NAME preserves t suffix
+        run: |
+          echo "ARTIFACT_NAME: $ARTIFACT_NAME"
+          if [ "$ARTIFACT_NAME" != "actions_checkout_main_3.13t_cpu_x86_64" ]; then
+            echo "FAIL: unexpected artifact name"
+            exit 1
+          fi
+          echo "PASS"
