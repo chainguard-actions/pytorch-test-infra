@@ -16,16 +16,16 @@ Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v202611
 
 ### unpinned-uses (severity: high)
 
-action.yml has composite steps that reference actions by a mutable branch instead of a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'.
+action.yml has composite steps that reference actions by a branch name, not a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 117). Anyone who can push to that branch controls the code these steps run.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:115`
+- `action.yml:117`
 
 ### github-env-injection (severity: high)
 
-The 'Install dependencies' step writes 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. The script does not set RUNNER_TEMP itself; it comes from the process environment, which a composite action inherits from the calling workflow. The value is written to $GITHUB_ENV without first being passed through printf '%s' ... | tr -d '\n\r', so a newline in it could add extra environment variables. Fix: safe=$(printf '%s' "${RUNNER_TEMP}/benchmark-upload-venv" | tr -d '\n\r'); echo "VIRTUAL_ENV=$safe" >> "$GITHUB_ENV".
+The 'Install dependencies' step writes 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. RUNNER_TEMP is an environment variable this composite action inherits; the script does not compute it. It goes into $GITHUB_ENV without the required `printf '%s' ... | tr -d '\n\r'` step, so a newline in the value could inject extra environment variables. Fix: strip CR and LF first (e.g. `safe=$(printf '%s' "${RUNNER_TEMP}/benchmark-upload-venv" | tr -d '\n\r')`), then write `echo "VIRTUAL_ENV=$safe" >> "$GITHUB_ENV"`.
 
 Locations:
 
@@ -39,5 +39,5 @@ Locations:
 
 **Notes:**
 
-Pinned both pytorch/test-infra sub-actions (setup-uv, get-workflow-job-id) to d50cbade0e174f113111122f50b7a814b9b4c61d. That is the upstream_commit this mirror version was built from, so they stay in step with the rest of the action. Kept '# main' as a comment. In the Install dependencies step, the VIRTUAL_ENV value now has newlines removed with printf | tr -d '\n\r' before it goes to "$GITHUB_ENV", and $GITHUB_ENV is now quoted. Nothing has been run or tested yet. Not flagged and left unchanged: the DEVICE_NAME and DEVICE_TYPE lines that write to $GITHUB_ENV still don't remove newlines.
+Pinned the setup-uv and get-workflow-job-id sub-actions to commit d50cbade0e174f113111122f50b7a814b9b4c61d, the upstream commit this version was built from. Both keep a '# main' comment. The VIRTUAL_ENV write to $GITHUB_ENV now strips CR/LF first and quotes "$GITHUB_ENV". I also applied the same newline stripping to the DEVICE_TYPE write, which takes its value from command output.
 
