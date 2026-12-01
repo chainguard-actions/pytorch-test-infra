@@ -54,14 +54,14 @@ runs:
 
     - name: configure aws credentials
       id: aws-credentials
-      uses: chainguard-actions/aws-actions-configure-aws-credentials@05c5161294fac31f72449e5671350b7bf823c91f # v4
+      uses: chainguard-actions/aws-actions-configure-aws-credentials@5762117f0901516c8766d5d0eb9ef9e171b5cce9 # v4
       if: ${{ fromJSON(inputs.upload-to-s3) }}
       with:
         role-to-assume: arn:aws:iam::308535385114:role/gha_workflow_clang_tidy_upload
         aws-region: us-east-1
         output-credentials: true
 
-    - uses: seemethere/upload-artifact-s3@baba72d0712b404f646cebe0730933554ebce96a # v5
+    - uses: chainguard-actions/seemethere-upload-artifact-s3@599d0e443446e1812db5580197af2143b729fc0a # v5
       name: Publish clang-tidy binary
       if: ${{ fromJSON(inputs.upload-to-s3) }}
       with:
@@ -70,7 +70,7 @@ runs:
         s3-bucket: oss-clang-format
         path: clang-tidy
 
-    - uses: seemethere/upload-artifact-s3@baba72d0712b404f646cebe0730933554ebce96a # v5
+    - uses: chainguard-actions/seemethere-upload-artifact-s3@599d0e443446e1812db5580197af2143b729fc0a # v5
       name: Publish clang-format binary
       if: ${{ fromJSON(inputs.upload-to-s3) }}
       with:
