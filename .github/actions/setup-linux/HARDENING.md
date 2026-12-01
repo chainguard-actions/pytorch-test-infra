@@ -10,33 +10,33 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--setup-linux/v20261112-155209** was hardened automatically. 1 finding(s) were identified and resolved across 2 iteration(s).
+Action **pytorch--test-infra--.github--actions--setup-linux/v20261112-155209** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-The composite action step 'Install nvidia driver, nvidia-docker runtime, set GPU_FLAG' points at a mutable branch instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Pin it to a specific commit SHA, with the branch or tag name in a comment.
+The composite step points to a branch, not a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Whoever controls that branch can change the code this action runs.
 
 Locations:
 
-- `action.yml:90`
+- `action.yml:88`
+
+### github-env-injection (severity: high)
+
+The 'Setup useful environment variables' step builds RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR from the inherited process env var RUNNER_TEMP. It then writes each one to $GITHUB_ENV without first passing it through `printf '%s' ... | tr -d '\n\r'` (e.g. `echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR}" >> "${GITHUB_ENV}"`). The check treats inherited env vars in a composite action as untrusted, so each value should be sanitised before the write.
+
+Locations:
+
+- `action.yml:66`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses
+**Fixes applied:** unpinned-uses, github-env-injection
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/setup-nvidia@main to 6f7274a0eff04dd4f8ada574e4e144610cece2c8 (# main), the upstream commit for v20261112-155209. This matches the sub-action to the same commit this action version was built from, so it does not track the current main HEAD (a1a8f075...).
-
-### Iteration 2
-
-**Fixes applied:** github-env-injection
-
-**Notes:**
-
-In the 'Setup useful environment variables' step, RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR are now sanitized with printf '%s' ... | tr -d '\n\r' immediately before being written to $GITHUB_ENV. Directory creation/removal logic unchanged.
+Pinned the `pytorch/test-infra/.github/actions/setup-nvidia@main` step to 6f7274a0eff04dd4f8ada574e4e144610cece2c8 with a `# main` comment. That is the upstream_commit this mirror was built from, so the sub-action matches this release. In the 'Setup useful environment variables' step, each of RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR now goes through `printf '%s' ... | tr -d '\n\r'` before it is written to $GITHUB_ENV. Nothing was tested or run.
 
