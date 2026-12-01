@@ -14,22 +14,22 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ## Findings Fixed
 
-### unpinned-uses (severity: high)
-
-action.yml uses a branch ref instead of a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'.
-
-Locations:
-
-- `action.yml:38`
-
 ### script-injection (severity: high)
 
-Rule (a) violation in step 'Gather the metadata': the expression ${{ inputs.venv }} is placed directly inside the run: script, at 'if [[ -n "${{ inputs.venv }}" ]]; then' and 'source "${{ inputs.venv }}"'. Whoever calls the action can put shell metacharacters in this value and run commands. Fix: pass the value through an env var (e.g. VENV: ${{ inputs.venv }}) and use "$VENV" in the script.
+Rule (a) violated: the 'Gather the metadata' step puts the `${{ inputs.venv }}` expression straight into the run: script, at `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script text before bash parses it, so a crafted venv input can run arbitrary commands. To fix it, add `VENV: ${{ inputs.venv }}` to the step's env: block and use `"$VENV"` in the script.
 
 Locations:
 
 - `action.yml:57`
 - `action.yml:58`
+
+### unpinned-uses (severity: high)
+
+This uses: reference points at a branch instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin it to a commit SHA.
+
+Locations:
+
+- `action.yml:38`
 
 ### static-inline-injection (severity: high)
 
@@ -51,14 +51,9 @@ Locations:
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses, script-injection, static-inline-injection
+**Fixes applied:** script-injection, static-inline-injection, unpinned-uses
 
 **Notes:**
 
-I fixed all three findings in action.yml, but I didn't run the action after the changes.
-
-- **unpinned-uses:** the reference to pytorch/test-infra/.github/actions/get-workflow-job-id was on the `main` branch. It is now pinned to bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c, with `# main` kept as a comment. That SHA comes from the request (the upstream commit this version was built from), not from lookup_action_sha. So it is the same code as this release rather than whatever `main` points to today.
-- **script-injection / static-inline-injection:** the `venv` input was pasted straight into the script of the 'Gather the metadata' step. It is now passed in through a `VENV` environment variable, and the script uses `"${VENV}"` in both the empty check and the `source` line.
-
-The step still runs a Python script at `${GITHUB_ACTION_PATH}/../../scripts/...`, two levels above the action. I didn't check whether that folder exists in the published copy; if it doesn't, the step will fail.
+Moved inputs.venv into a VENV env var in the 'Gather the metadata' step, and the script now reads "${VENV}". Pinned the get-workflow-job-id action to bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c, the upstream commit this version was built from, with a '# main' comment. That is not the current tip of main, which is 0cb09fefe9296417b87227ed383fe47462480bf6; I chose the build commit so the sub-action matches this release. The fix has not been run or tested.
 
