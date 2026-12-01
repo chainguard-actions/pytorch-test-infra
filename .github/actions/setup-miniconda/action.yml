@@ -71,7 +71,7 @@ runs:
 
       - name: Setup miniconda cache
         id: miniconda-cache
-        uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
+        uses: chainguard-actions/actions-cache@7efe446a398fa2b63f790b96952b4aaaf83037b3 # v3
         with:
           path: ${{ runner.temp }}/miniconda
           key: miniconda-${{ inputs.miniconda-version }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.python-version }}-${{ steps.get-date.outputs.default_packages_checksum }}-${{ steps.get-date.outputs.today }}
@@ -130,7 +130,7 @@ runs:
       # There is no need to skip or run actions/cache with complicated logic
       - name: Setup miniconda env cache
         id: miniconda-env-cache
-        uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
+        uses: chainguard-actions/actions-cache@7efe446a398fa2b63f790b96952b4aaaf83037b3 # v3
         with:
           path: ${{ runner.temp }}/conda-python-${{ inputs.python-version }}
           key: miniconda-env-${{ runner.os }}-${{ runner.arch }}-${{ inputs.python-version }}-${{ steps.get-date.outputs.default_packages_checksum }}-${{ steps.get-date.outputs.today }}-${{ hashFiles(inputs.environment-file) }}-${{ hashFiles(inputs.pip-requirements-file) }}
