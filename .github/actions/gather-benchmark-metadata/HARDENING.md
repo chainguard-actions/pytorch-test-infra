@@ -16,7 +16,7 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ### unpinned-uses (severity: high)
 
-action.yml has a composite step that references an action by branch name instead of a full commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin it to a 40-character commit SHA.
+action.yml uses an action at a branch ref instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`.
 
 Locations:
 
@@ -24,7 +24,7 @@ Locations:
 
 ### script-injection (severity: high)
 
-Rule (a), direct expression interpolation: the 'Gather the metadata' step puts the input expression `${{ inputs.venv }}` straight into the run script: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script before the shell runs, so the caller can inject shell commands. Pass it through an env variable (e.g. VENV: ${{ inputs.venv }}) and use "$VENV" in the script.
+Rule (a): the 'Gather the metadata' step puts the `${{ inputs.venv }}` expression straight into the run: script: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is pasted into the script before the shell runs, so a crafted venv input can run arbitrary commands. Fix: pass it through an env: variable (for example VENV: ${{ inputs.venv }}) and refer to it as "$VENV".
 
 Locations:
 
@@ -55,5 +55,5 @@ Locations:
 
 **Notes:**
 
-Pinned the pytorch/test-infra/.github/actions/get-workflow-job-id reference to 13fc79c71b9a7c86a46d898782991a6418778f0b. This is the upstream commit this mirror version was built from, and I confirmed it exists with lookup_action_sha. The old '# main' ref is kept as a comment. Also moved inputs.venv into the step's env: block as VENV, so the script now uses "${VENV}" in the -n check and in the source line.
+Pinned get-workflow-job-id to the upstream commit 13fc79c71b9a7c86a46d898782991a6418778f0b (the commit this version was built from) with a '# main' comment. Moved inputs.venv into a VENV env var and the script now reads it as "${VENV}".
 
