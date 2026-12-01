@@ -16,16 +16,16 @@ Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v202611
 
 ### unpinned-uses (severity: high)
 
-The composite action's steps pull in other actions by the mutable branch ref @main, not by a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 120). Anyone who can push to that branch can change the code these steps run. Pin each one to a commit SHA.
+action.yml composite steps reference actions by a mutable branch ref instead of a full 40-char commit SHA: line 31 `uses: pytorch/test-infra/.github/actions/setup-uv@main` and line 115 `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:120`
+- `action.yml:115`
 
 ### github-env-injection (severity: high)
 
-The 'Install dependencies' step runs 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. RUNNER_TEMP is an environment variable this composite action inherits; the run script doesn't set it. The value goes into $GITHUB_ENV without first passing through printf '%s' ... | tr -d '\n\r'. Strip newlines and carriage returns before the write and quote "$GITHUB_ENV".
+Step 'Install dependencies' writes a value built from the inherited process env var RUNNER_TEMP to $GITHUB_ENV with no sanitization: `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. The step doesn't set RUNNER_TEMP itself, so under this check it counts as untrusted, and no `printf '%s' ... | tr -d '\n\r'` runs before the write. The target path is also not quoted. Fix: safe=$(printf '%s' "${RUNNER_TEMP}/benchmark-upload-venv" | tr -d '\n\r'); echo "VIRTUAL_ENV=$safe" >> "$GITHUB_ENV".
 
 Locations:
 
@@ -39,11 +39,5 @@ Locations:
 
 **Notes:**
 
-I pinned the two nested pytorch/test-infra actions (setup-uv and get-workflow-job-id) to e9b5b0a4c36ebfde49dec880ae77705038009471. That is the upstream commit this version was built from, as given in the request; I didn't look it up separately. They now read @<sha> # v20261103-202628 instead of @main.
-
-The VIRTUAL_ENV write in 'Install dependencies' now strips newlines and carriage returns with printf '%s' | tr -d '\n\r' before it goes into $GITHUB_ENV, and "$GITHUB_ENV" is now quoted.
-
-I also made two changes that weren't in the findings. The DEVICE_TYPE value written to $GITHUB_ENV is now sanitized the same way, because it comes from command output. The DEVICE_NAME write now quotes "$GITHUB_ENV".
-
-Nothing has been run to test these changes.
+Pinned pytorch/test-infra setup-uv and get-workflow-job-id to upstream_commit e9b5b0a4c36ebfde49dec880ae77705038009471 (confirmed it resolves; '# main' comment kept). Sanitized the VIRTUAL_ENV value written to $GITHUB_ENV with printf|tr -d '\n\r' and quoted "$GITHUB_ENV". Also stripped newlines from DEVICE_TYPE (built from command output) and quoted $GITHUB_ENV on the DEVICE_NAME write as defensive hardening.
 
