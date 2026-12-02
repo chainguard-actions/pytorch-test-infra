@@ -1,0 +1,1 @@
+# Minimal requirements for the act test fixture (intentionally no packages)

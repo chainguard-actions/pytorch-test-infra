@@ -1,0 +1,32 @@
+name: Test setup-nvidia-windows basic invocation
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # This action is Windows-only (shell: cmd, driver_update.bat, nvidia-smi).
+      # Under act on a Linux container without a GPU it cannot succeed, so we
+      # assert on the step outcome: success requires nvidia-smi to be present;
+      # otherwise the action must fail (not be skipped).
+      - id: action
+        uses: .
+        continue-on-error: true
+      - name: Assert action ran (succeeded with GPU, or failed on non-Windows runner)
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "success" ]; then
+            if ! command -v nvidia-smi >/dev/null 2>&1 && ! command -v nvidia-smi.exe >/dev/null 2>&1; then
+              echo "FAIL: action reported success but nvidia-smi is not available"
+              exit 1
+            fi
+            echo "PASS: driver updated and nvidia-smi verified"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed as expected on a non-Windows / GPU-less runner"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

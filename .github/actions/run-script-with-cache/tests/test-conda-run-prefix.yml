@@ -1,0 +1,30 @@
+name: Test CONDA_RUN prefix is used
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      BUILD_ENV_FILE: /tmp/conda-build-env.sh
+      CONDA_RUN: env RUN_PREFIX_MARK=yes
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare env file and script
+        run: |
+          echo 'true' > /tmp/conda-build-env.sh
+          cat > "$GITHUB_WORKSPACE/conda-test-script.sh" <<'EOF'
+          echo "${RUN_PREFIX_MARK:-no}" > /tmp/conda-marker.txt
+          EOF
+      - id: action
+        uses: .
+        with:
+          script: conda-test-script.sh
+      - name: Assert CONDA_RUN prefix applied
+        run: |
+          ACTUAL="$(cat /tmp/conda-marker.txt 2>/dev/null || true)"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "yes" ]; then
+            echo "FAIL: expected CONDA_RUN prefix to set RUN_PREFIX_MARK=yes"
+            exit 1
+          fi
+          echo "PASS"

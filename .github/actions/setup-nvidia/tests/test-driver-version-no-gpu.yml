@@ -1,0 +1,36 @@
+name: Test explicit driver-version on a runner without GPU (install skipped)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure no container markers exist
+        run: |
+          SUDO=""; command -v sudo >/dev/null 2>&1 && [ "$(id -u)" != 0 ] && SUDO=sudo
+          $SUDO rm -f /.inarc /.incontainer || true
+      - id: action
+        uses: .
+        with:
+          driver-version: '570.133.20'
+      - name: Assert install skipped and outputs correct
+        env:
+          HAS_NVIDIA: ${{ steps.action.outputs.has-nvidia }}
+          IN_CONTAINER: ${{ steps.action.outputs.in-container-runner }}
+        run: |
+          echo "has-nvidia: $HAS_NVIDIA"
+          echo "in-container-runner: $IN_CONTAINER"
+          if [ "$HAS_NVIDIA" != "false" ]; then
+            echo "FAIL: expected has-nvidia=false"
+            exit 1
+          fi
+          if [ "$IN_CONTAINER" != "false" ]; then
+            echo "FAIL: expected in-container-runner=false"
+            exit 1
+          fi
+          if [ "${HAS_NVIDIA_GPU:-}" != "false" ]; then
+            echo "FAIL: expected HAS_NVIDIA_GPU=false, got '${HAS_NVIDIA_GPU:-}'"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,51 @@
+name: Test image already available locally (no pull)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws and docker
+        run: |
+          rm -rf /tmp/fakebin /tmp/fakestate
+          mkdir -p /tmp/fakebin /tmp/fakestate
+          touch /tmp/fakestate/local-image
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/bash
+          echo "aws $*" >> /tmp/fakestate/calls.log
+          echo "fake-password"
+          EOF
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/bin/bash
+          echo "docker $*" >> /tmp/fakestate/calls.log
+          case "$1" in
+            login)
+              cat > /tmp/fakestate/login-stdin
+              exit 0 ;;
+            manifest)
+              echo '{"config":{"size":1048576},"layers":[{"size":1048576}]}'
+              exit 0 ;;
+            inspect)
+              [ -f /tmp/fakestate/local-image ] && exit 0
+              exit 1 ;;
+            pull)
+              exit 0 ;;
+          esac
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/aws /tmp/fakebin/docker
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image: my-registry.example.com/repo/image:local
+      - name: Assert inspect ran and pull was skipped
+        run: |
+          cat /tmp/fakestate/calls.log
+          grep -q "^docker inspect --type=image my-registry.example.com/repo/image:local$" /tmp/fakestate/calls.log || { echo "FAIL: inspect missing"; exit 1; }
+          if grep -q "^docker pull" /tmp/fakestate/calls.log; then
+            echo "FAIL: pull should have been skipped"
+            exit 1
+          fi
+          echo "PASS"

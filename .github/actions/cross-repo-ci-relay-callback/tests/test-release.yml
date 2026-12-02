@@ -1,0 +1,65 @@
+name: Test release self-report
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:18762/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: mock-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock OIDC + relay server
+        run: |
+          mkdir -p /tmp/relay
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18762 /tmp/relay > /tmp/relay-server.log 2>&1 &
+          python3 - <<'EOF'
+          import time, urllib.request
+          for _ in range(100):
+              try:
+                  urllib.request.urlopen("http://127.0.0.1:18762/health", timeout=1); break
+              except Exception:
+                  time.sleep(0.2)
+          else:
+              raise SystemExit("mock server did not start")
+          EOF
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: failure
+          event-type: release
+          delivery-id: fedcba9876543210fedcba9876543210fedcba98
+          release-tag: v2.9.0-rc1
+          callback-url: http://127.0.0.1:18762/callback
+      - name: Assert relay received the release payload
+        run: |
+          cat /tmp/relay-server.log || true
+          python3 - <<'EOF'
+          import json, glob, sys
+          reqs = sorted(glob.glob("/tmp/relay/req-*.json"))
+          if len(reqs) != 1:
+              sys.exit(f"FAIL: expected exactly 1 request, got {reqs}")
+          rec = json.load(open(reqs[0]))
+          print(json.dumps(rec, indent=2))
+          b = rec["body"]; w = b["workflow"]
+          checks = {
+              "authorization": (rec["authorization"], "Bearer fake-oidc-jwt"),
+              "event_type": (b["event_type"], "release"),
+              "delivery_id": (b["delivery_id"], "fedcba9876543210fedcba9876543210fedcba98"),
+              "release_tag": (b.get("release_tag"), "v2.9.0-rc1"),
+              "status": (w["status"], "completed"),
+              "conclusion": (w["conclusion"], "failure"),
+              "job_name": (w["job_name"], "test"),
+          }
+          bad = [f"{k}: got {a!r}, expected {e!r}" for k, (a, e) in checks.items() if a != e]
+          for k in ("test_results", "failed_tests_detail", "triage_verdict", "artifact_url"):
+              if k in w:
+                  bad.append(f"{k} should be absent when not provided")
+          if bad:
+              sys.exit("FAIL:\n" + "\n".join(bad))
+          print("PASS")
+          EOF

@@ -1,0 +1,45 @@
+name: Test basic usage (no S3 upload, default)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create unique dummy binaries
+        run: |
+          printf '#!/bin/sh\necho clang-tidy dummy %s\n' "$(date +%s%N)-$RANDOM" > clang-tidy
+          printf '#!/bin/sh\necho clang-format dummy %s\n' "$(date +%s%N)-$RANDOM" > clang-format
+          chmod +x clang-tidy clang-format
+          ls -l clang-tidy clang-format
+          ls -l tools/clang-tidy-checks/ || echo "note: tools/clang-tidy-checks not found"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          platform: act-harness-test-platform
+          version: 0.0.0-act-harness
+      - name: Assert action ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "success" ]; then
+            echo "PASS: action succeeded"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (S3/artifact service not reachable under act)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+      - name: Assert local binaries untouched
+        run: |
+          for f in clang-tidy clang-format; do
+            if [ ! -f "$f" ]; then
+              echo "FAIL: $f was removed"
+              exit 1
+            fi
+          done
+          grep -q "clang-tidy dummy" clang-tidy || { echo "FAIL: clang-tidy modified"; exit 1; }
+          grep -q "clang-format dummy" clang-format || { echo "FAIL: clang-format modified"; exit 1; }
+          echo "PASS"

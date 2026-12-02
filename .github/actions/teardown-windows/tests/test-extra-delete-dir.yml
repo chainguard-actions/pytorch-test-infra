@@ -1,0 +1,46 @@
+name: Test teardown with extra-delete-dir input
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake powershell shim (action targets Windows runners)
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/powershell" <<'EOF'
+          #!/bin/bash
+          log=/tmp/fake-ps.log
+          echo "INVOKED: $*" >> "$log"
+          # act invokes: powershell -command . /path/to/script.ps1 (quotes optional)
+          script=$(echo "$*" | grep -oE "[^ '\"]+\.ps1" | head -n1)
+          echo "SCRIPT: $script" >> "$log"
+          if [ -n "$script" ] && [ -f "$script" ]; then
+            cat "$script" >> "$log"
+            echo "" >> "$log"
+          fi
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/powershell"
+          rm -f /tmp/fake-ps.log /tmp/fake-ps-fail-drain
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/extra-dir"
+          echo keep > "$RUNNER_TEMP/extra-dir/file.txt"
+      - id: action
+        uses: .
+        with:
+          extra-delete-dir: ${{ runner.temp }}/extra-dir
+      - name: Assert action completed and ran both steps
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: expected success"; exit 1; fi
+          cat /tmp/fake-ps.log
+          count=$(grep -o 'INVOKED: ' /tmp/fake-ps.log | wc -l | tr -d ' ')
+          echo "invocations: $count"
+          if [ "$count" -ne 2 ]; then echo "FAIL: expected 2 powershell invocations"; exit 1; fi
+          grep -q 'Get-SSH-Users' /tmp/fake-ps.log || { echo "FAIL: drain step missing"; exit 1; }
+          grep -q 'Stop-Process' /tmp/fake-ps.log || { echo "FAIL: Stop-Process missing"; exit 1; }
+          echo "PASS"

@@ -1,0 +1,46 @@
+name: Test waits until ssh sessions drain
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock docker and who
+        run: |
+          MOCK="$RUNNER_TEMP/mockbin"
+          mkdir -p "$MOCK"
+          LOG="$RUNNER_TEMP/calls.log"
+          : > "$LOG"
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/sh
+          echo "docker \$*" >> "$LOG"
+          exit 0
+          EOF
+          # who reports a session for the first 2 calls, then none
+          cat > "$MOCK/who" <<EOF
+          #!/bin/sh
+          echo "who" >> "$LOG"
+          n=\$(grep -cx who "$LOG")
+          if [ "\$n" -le 2 ]; then
+            echo "user pts/0 2024-01-01 00:00"
+          fi
+          exit 0
+          EOF
+          chmod +x "$MOCK/docker" "$MOCK/who"
+          echo "$MOCK" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        timeout-minutes: 3
+      - name: Assert calls
+        run: |
+          LOG="$RUNNER_TEMP/calls.log"
+          echo "--- calls ---"; cat "$LOG"
+          COUNT="$(grep -cx who "$LOG")"
+          echo "who calls: $COUNT"
+          [ "$COUNT" = "3" ] || { echo "FAIL: expected 3 who calls"; exit 1; }
+          LAST_WHO=$(grep -nx who "$LOG" | tail -1 | cut -d: -f1)
+          FIRST_DOCKER=$(grep -n '^docker' "$LOG" | head -1 | cut -d: -f1)
+          [ -n "$FIRST_DOCKER" ] && [ "$FIRST_DOCKER" -gt "$LAST_WHO" ] || { echo "FAIL: docker cleanup should run after ssh drained"; exit 1; }
+          grep -qx "docker system prune -af" "$LOG" || { echo "FAIL: docker system prune -af not called"; exit 1; }
+          echo "PASS"

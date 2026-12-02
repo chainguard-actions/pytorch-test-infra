@@ -1,0 +1,66 @@
+name: Test last result wins and missing fields default to zero
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare fake aws CLI (failing) and metrics file
+        run: |
+          rm -f /tmp/claude_usage.json /tmp/fake-aws-args.txt
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/aws" <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/fake-aws-args.txt
+          exit 1
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          cat > "$RUNNER_TEMP/metrics.json" <<'EOF'
+          [
+            {"type": "result", "duration_ms": 999, "num_turns": 99, "modelUsage": {"old-model": {}}},
+            "not-an-object",
+            {"type": "result", "duration_ms": "500", "num_turns": "abc"}
+          ]
+          EOF
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/metrics.json
+      - name: Assert payload uses last result with defaults
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          set -e
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: action should succeed even when aws upload fails"
+            exit 1
+          fi
+          if [ ! -f /tmp/claude_usage.json ]; then
+            echo "FAIL: payload file not written"
+            exit 1
+          fi
+          cat /tmp/claude_usage.json
+          check() {
+            actual=$(jq -r "$1" /tmp/claude_usage.json)
+            echo "$1 = $actual"
+            if [ "$actual" != "$2" ]; then
+              echo "FAIL: expected '$2'"
+              exit 1
+            fi
+          }
+          check '.duration_ms' 500
+          check '.num_turns' 0
+          check '.total_cost_usd' 0
+          check '.input_tokens' 0
+          check '.output_tokens' 0
+          check '.cache_read_input_tokens' 0
+          check '.cache_creation_input_tokens' 0
+          check '.model' ''
+          if [ ! -f /tmp/fake-aws-args.txt ]; then
+            echo "FAIL: aws was not invoked"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,46 @@
+name: Test basic setup of TD scorer
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide tools/torchci (fixture) if not present
+        id: prep
+        run: |
+          if [ -f tools/torchci/requirements.txt ]; then
+            echo "Real tools/torchci present; using it"
+            echo "fixture=false" >> "$GITHUB_OUTPUT"
+          else
+            mkdir -p tools
+            cp -r tests/fixtures/torchci tools/torchci
+            echo "fixture=true" >> "$GITHUB_OUTPUT"
+          fi
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          v="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $v"
+          if [ "$v" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert fixture package installed in editable mode
+        if: steps.prep.outputs.fixture == 'true'
+        run: |
+          python -m pip show act-td-fixture || { echo "FAIL: package not installed"; exit 1; }
+          out="$(cd /tmp && python -c 'import act_td_fixture; print(act_td_fixture.MARKER)')"
+          echo "import result: $out"
+          if [ "$out" != "act-td-fixture-ok" ]; then
+            echo "FAIL: could not import fixture package"
+            exit 1
+          fi
+          loc="$(cd /tmp && python -c 'import act_td_fixture, os; print(os.path.realpath(act_td_fixture.__file__))')"
+          echo "location: $loc"
+          case "$loc" in
+            */tools/torchci/act_td_fixture/*) echo "PASS: editable install" ;;
+            *) echo "FAIL: expected editable install from tools/torchci"; exit 1 ;;
+          esac

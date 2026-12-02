@@ -1,0 +1,25 @@
+[
+  {
+    "delivery_id": "abc123",
+    "workflow_name": "CI",
+    "job_name": "build-npu",
+    "check_run_id": 123456789,
+    "triage_verdict": {
+      "schema_version": 1,
+      "category": "upstream",
+      "confidence": "high",
+      "summary": "aten::foo lost its out= overload."
+    }
+  },
+  {
+    "delivery_id": "abc123",
+    "workflow_name": "CI",
+    "job_name": "test-npu",
+    "triage_verdict": {
+      "schema_version": 1,
+      "category": "flake",
+      "confidence": "low",
+      "summary": "network timeout"
+    }
+  }
+]

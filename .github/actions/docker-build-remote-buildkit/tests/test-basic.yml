@@ -1,0 +1,63 @@
+name: Test basic build with tags, build-args, labels
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      FAKE_DOCKER_MODE: success
+      FAKE_DOCKER_LOG: /tmp/fake-docker
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker CLI
+        run: |
+          rm -f /tmp/fake-docker.*
+          mkdir -p /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker/docker" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: |
+            ghcr.io/example/img:abc123
+            ghcr.io/example/img:latest
+          build-args: |
+            FOO=bar
+            BAZ=qux
+          labels: |
+            org.opencontainers.image.source=https://example.com
+          context: tests
+          connect-delay: '0'
+      - name: Assert image output is first tag
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/example/img:abc123" ]; then
+            echo "FAIL: expected ghcr.io/example/img:abc123"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert buildx args
+        run: |
+          set -u
+          echo "--- setup ---"; cat /tmp/fake-docker.setup
+          echo "--- args ---"; cat /tmp/fake-docker.args
+          grep -q "buildx create --name remote-buildkit --driver remote --use tcp://buildkitd-" /tmp/fake-docker.setup || { echo "FAIL: builder not registered"; exit 1; }
+          for want in --tag ghcr.io/example/img:abc123 ghcr.io/example/img:latest \
+                      --build-arg FOO=bar BAZ=qux --label \
+                      org.opencontainers.image.source=https://example.com --push --platform; do
+            grep -qxF -- "$want" /tmp/fake-docker.args || { echo "FAIL: missing arg '$want'"; exit 1; }
+          done
+          if [ "$(tail -n1 /tmp/fake-docker.args)" != "tests" ]; then
+            echo "FAIL: context should be last arg"; exit 1
+          fi
+          if [ "$(grep -cxF -- --tag /tmp/fake-docker.args)" != "2" ]; then
+            echo "FAIL: expected exactly 2 --tag"; exit 1
+          fi
+          if grep -qxF -- --file /tmp/fake-docker.args || grep -qxF -- --target /tmp/fake-docker.args; then
+            echo "FAIL: --file/--target should not be set"; exit 1
+          fi
+          [ "$(cat /tmp/fake-docker.count)" = "1" ] || { echo "FAIL: expected 1 build attempt"; exit 1; }
+          echo "PASS"

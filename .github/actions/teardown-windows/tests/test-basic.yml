@@ -1,0 +1,44 @@
+name: Test basic teardown (fake powershell)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake powershell shim (action targets Windows runners)
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/powershell" <<'EOF'
+          #!/bin/bash
+          log=/tmp/fake-ps.log
+          echo "INVOKED: $*" >> "$log"
+          # act invokes: powershell -command . /path/to/script.ps1 (quotes optional)
+          script=$(echo "$*" | grep -oE "[^ '\"]+\.ps1" | head -n1)
+          echo "SCRIPT: $script" >> "$log"
+          if [ -n "$script" ] && [ -f "$script" ]; then
+            cat "$script" >> "$log"
+            echo "" >> "$log"
+            if [ -f /tmp/fake-ps-fail-drain ] && grep -q 'Get-SSH-Users' "$script"; then
+              echo "fake failure in drain step"
+              exit 1
+            fi
+          fi
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/powershell"
+          rm -f /tmp/fake-ps.log /tmp/fake-ps-fail-drain
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert both teardown steps ran via powershell
+        run: |
+          cat /tmp/fake-ps.log || { echo "FAIL: powershell never invoked"; exit 1; }
+          count=$(grep -o 'INVOKED: ' /tmp/fake-ps.log | wc -l | tr -d ' ')
+          echo "invocations: $count"
+          if [ "$count" -ne 2 ]; then echo "FAIL: expected 2 powershell invocations"; exit 1; fi
+          grep -q 'Get-SSH-Users' /tmp/fake-ps.log || { echo "FAIL: drain step script missing"; exit 1; }
+          grep -q 'Holding runner until all ssh sessions have logged out' /tmp/fake-ps.log || { echo "FAIL: drain message missing"; exit 1; }
+          grep -q 'Get-SSH-Sessions' /tmp/fake-ps.log || { echo "FAIL: kill step script missing"; exit 1; }
+          grep -q 'Stop-Process' /tmp/fake-ps.log || { echo "FAIL: Stop-Process missing"; exit 1; }
+          echo "PASS"

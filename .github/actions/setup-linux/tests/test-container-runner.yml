@@ -1,0 +1,105 @@
+name: Test container runner (/.incontainer present)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock tools on PATH and mark container runner
+        run: |
+          set -eu
+          MOCK="$RUNNER_TEMP/mockbin"
+          LOG="$RUNNER_TEMP/mock.log"
+          mkdir -p "$MOCK"
+          : > "$LOG"
+          touch /.incontainer 2>/dev/null || sudo touch /.incontainer
+          ls -la /.incontainer
+
+          cat > "$MOCK/curl" <<EOF
+          #!/bin/sh
+          echo "curl \$*" >> "$LOG"
+          case "\$*" in
+            *api/token*) echo "fake-token" ;;
+            *) echo "fake-value" ;;
+          esac
+          exit 0
+          EOF
+
+          cat > "$MOCK/aws" <<EOF
+          #!/bin/sh
+          echo "aws \$*" >> "$LOG"
+          case "\$1 \$2" in
+            "sts get-caller-identity")
+              printf '{\n    "Account": "210987654321",\n}\n'
+              ;;
+            "ecr get-login-password")
+              echo "fake-ecr-password"
+              ;;
+          esac
+          exit 0
+          EOF
+
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/sh
+          echo "docker \$*" >> "$LOG"
+          case "\$1" in
+            login) cat > /dev/null ; echo "Login Succeeded" ;;
+          esac
+          exit 0
+          EOF
+
+          cat > "$MOCK/sudo" <<'EOF'
+          #!/bin/sh
+          exec "$@"
+          EOF
+
+          cat > "$MOCK/systemctl" <<EOF
+          #!/bin/sh
+          echo "systemctl \$*" >> "$LOG"
+          exit 0
+          EOF
+
+          cat > "$MOCK/lspci" <<EOF
+          #!/bin/sh
+          echo "lspci \$*" >> "$LOG"
+          exit 0
+          EOF
+
+          chmod +x "$MOCK"/*
+          echo "$MOCK" >> "$GITHUB_PATH"
+
+      - id: action
+        uses: .
+
+      - name: Assert container-runner behavior
+        run: |
+          cat "$RUNNER_TEMP/mock.log"
+          if grep -q "docker system prune" "$RUNNER_TEMP/mock.log"; then
+            echo "FAIL: docker cleanup should be skipped in container runner"
+            exit 1
+          fi
+          if grep -q "^lspci" "$RUNNER_TEMP/mock.log"; then
+            echo "FAIL: nvidia detection via lspci should be skipped in container runner"
+            exit 1
+          fi
+          if ! grep -q "docker login --username AWS --password-stdin 210987654321.dkr.ecr.us-east-1.amazonaws.com" "$RUNNER_TEMP/mock.log"; then
+            echo "FAIL: ECR login not performed with expected registry"
+            exit 1
+          fi
+          echo "GPU_FLAG='${GPU_FLAG:-}'"
+          if ! compgen -G "/dev/nvidia[0-9]" >/dev/null && [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG set without NVIDIA devices"
+            exit 1
+          fi
+          if [ "$RUNNER_ARTIFACT_DIR" != "${RUNNER_TEMP}/artifacts" ] || [ ! -d "$RUNNER_ARTIFACT_DIR" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR not set up: '$RUNNER_ARTIFACT_DIR'"
+            exit 1
+          fi
+          echo "PASS"
+
+      - name: Cleanup marker
+        if: always()
+        run: rm -f /.incontainer 2>/dev/null || sudo rm -f /.incontainer || true

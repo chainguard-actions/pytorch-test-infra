@@ -1,0 +1,61 @@
+name: Test late report from @file
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:18763/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: mock-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock OIDC + relay server
+        run: |
+          mkdir -p /tmp/relay
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18763 /tmp/relay > /tmp/relay-server.log 2>&1 &
+          python3 - <<'EOF'
+          import time, urllib.request
+          for _ in range(100):
+              try:
+                  urllib.request.urlopen("http://127.0.0.1:18763/health", timeout=1); break
+              except Exception:
+                  time.sleep(0.2)
+          else:
+              raise SystemExit("mock server did not start")
+          EOF
+      - id: action
+        uses: .
+        with:
+          event-type: late-report
+          triage-verdict-list: '@${{ github.workspace }}/tests/fixtures/late-report.json'
+          callback-url: http://127.0.0.1:18763/callback
+      - name: Assert relay received the late report
+        run: |
+          cat /tmp/relay-server.log || true
+          python3 - <<'EOF'
+          import json, glob, sys
+          reqs = sorted(glob.glob("/tmp/relay/req-*.json"))
+          if len(reqs) != 1:
+              sys.exit(f"FAIL: expected exactly 1 request, got {reqs}")
+          rec = json.load(open(reqs[0]))
+          print(json.dumps(rec, indent=2))
+          b = rec["body"]
+          bad = []
+          if rec["authorization"] != "Bearer fake-oidc-jwt":
+              bad.append(f"authorization: {rec['authorization']!r}")
+          if b.get("event_type") != "late-report":
+              bad.append(f"event_type: {b.get('event_type')!r}")
+          if "workflow" in b:
+              bad.append("late report must not carry a workflow block")
+          reports = b.get("reports") or []
+          if [r.get("job_name") for r in reports] != ["build-npu", "test-npu"]:
+              bad.append(f"reports job names: {[r.get('job_name') for r in reports]}")
+          elif reports[0]["triage_verdict"]["category"] != "upstream" or reports[0]["check_run_id"] != 123456789:
+              bad.append("first report content not forwarded as-is")
+          if bad:
+              sys.exit("FAIL:\n" + "\n".join(bad))
+          print("PASS")
+          EOF

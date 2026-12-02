@@ -1,0 +1,45 @@
+name: Test teardown tolerates docker stop failure
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock docker and who
+        run: |
+          MOCK="$RUNNER_TEMP/mockbin"
+          mkdir -p "$MOCK"
+          LOG="$RUNNER_TEMP/calls.log"
+          : > "$LOG"
+          # No running containers: docker stop with no args fails
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/sh
+          echo "docker \$*" >> "$LOG"
+          case "\$1" in
+            ps) exit 0 ;;
+            stop) echo "requires at least 1 argument" >&2; exit 1 ;;
+          esac
+          exit 0
+          EOF
+          cat > "$MOCK/who" <<EOF
+          #!/bin/sh
+          exit 0
+          EOF
+          chmod +x "$MOCK/docker" "$MOCK/who"
+          echo "$MOCK" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          skip-wait-ssh: "1"
+      - name: Assert calls
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          LOG="$RUNNER_TEMP/calls.log"
+          echo "outcome: $OUTCOME"
+          echo "--- calls ---"; cat "$LOG"
+          [ "$OUTCOME" = "success" ] || { echo "FAIL: action should succeed"; exit 1; }
+          grep -qx "docker stop" "$LOG" || { echo "FAIL: docker stop not attempted"; exit 1; }
+          grep -qx "docker system prune -af" "$LOG" || { echo "FAIL: prune not run after stop failure"; exit 1; }
+          echo "PASS"

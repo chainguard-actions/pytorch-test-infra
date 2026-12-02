@@ -1,0 +1,34 @@
+name: Test non-linux export (quoted values)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide test-infra/.github/scripts/export_matrix_variables.py
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/test-infra/.github/scripts"
+          if [ -f "$GITHUB_WORKSPACE/.github/scripts/export_matrix_variables.py" ]; then
+            cp "$GITHUB_WORKSPACE/.github/scripts/export_matrix_variables.py" "$GITHUB_WORKSPACE/test-infra/.github/scripts/"
+          else
+            cp "$GITHUB_WORKSPACE/tests/fixtures/export_matrix_variables.py" "$GITHUB_WORKSPACE/test-infra/.github/scripts/"
+          fi
+          rm -f "$RUNNER_TEMP/github_env_${GITHUB_RUN_ID}" "$RUNNER_TEMP/matrix_to_export.json"
+      - id: action
+        uses: .
+        with:
+          binary-matrix: '{"python_version": "3.12", "gpu_arch_type": "cpu"}'
+          target-os: macos
+      - name: Assert env file content has quoted values
+        run: |
+          F="$RUNNER_TEMP/github_env_${GITHUB_RUN_ID}"
+          if [ ! -f "$F" ]; then echo "FAIL: $F not created"; exit 1; fi
+          echo "--- env file ---"; cat "$F"
+          if ! grep -qiE "python_version=[\"']3\.12[\"']" "$F"; then
+            echo "FAIL: expected quoted PYTHON_VERSION value"; exit 1
+          fi
+          if ! grep -qiE "gpu_arch_type=[\"']cpu[\"']" "$F"; then
+            echo "FAIL: expected quoted GPU_ARCH_TYPE value"; exit 1
+          fi
+          echo "PASS"

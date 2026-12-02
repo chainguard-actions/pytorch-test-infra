@@ -1,0 +1,35 @@
+name: Test script run in repository subdirectory
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      BUILD_ENV_FILE: /tmp/subdir-build-env.sh
+      CONDA_RUN: ""
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare subdir, env file and script
+        run: |
+          echo 'export SUBDIR_VAR=sub' > /tmp/subdir-build-env.sh
+          mkdir -p "$GITHUB_WORKSPACE/sub-repo"
+          cat > "$GITHUB_WORKSPACE/sub-repo/run.sh" <<'EOF'
+          pwd > /tmp/subdir-marker.txt
+          EOF
+      - id: action
+        uses: .
+        with:
+          repository: sub-repo
+          script: run.sh
+      - name: Assert script ran inside repository directory
+        run: |
+          if [ ! -f /tmp/subdir-marker.txt ]; then
+            echo "FAIL: marker not created"
+            exit 1
+          fi
+          ACTUAL="$(cat /tmp/subdir-marker.txt)"
+          echo "actual: $ACTUAL"
+          case "$ACTUAL" in
+            */sub-repo) echo "PASS" ;;
+            *) echo "FAIL: expected working directory ending in /sub-repo"; exit 1 ;;
+          esac

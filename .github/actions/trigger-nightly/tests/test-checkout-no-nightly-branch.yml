@@ -1,0 +1,61 @@
+name: Test checkout into path, fails safely when repo has no nightly branch
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # The action checks out the target repo, then runs `git fetch origin nightly`
+      # and force-pushes. We target a public repo with no "nightly" branch that the
+      # harness token cannot write to, so the checkout succeeds but the nightly
+      # step fails before (or at) the push. Nothing is ever written remotely.
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          token: ${{ github.token }}
+          repository: actions/checkout
+          ref: main
+          path: nightly-target
+      - name: Assert checkout landed in the requested path
+        run: |
+          ls -la "$GITHUB_WORKSPACE/nightly-target" || true
+          if [ ! -f "$GITHUB_WORKSPACE/nightly-target/action.yml" ]; then
+            echo "FAIL: expected nightly-target/action.yml from checkout"
+            exit 1
+          fi
+          if [ ! -d "$GITHUB_WORKSPACE/nightly-target/.git" ]; then
+            echo "FAIL: nightly-target is not a git repository"
+            exit 1
+          fi
+          echo "PASS: repository checked out into nightly-target"
+      - name: Assert checked-out branch is main
+        run: |
+          cd "$GITHUB_WORKSPACE/nightly-target"
+          URL="$(git remote get-url origin)"
+          echo "origin: $URL"
+          case "$URL" in
+            *actions/checkout*) echo "PASS: origin points at actions/checkout" ;;
+            *) echo "FAIL: unexpected origin '$URL'"; exit 1 ;;
+          esac
+      - name: Assert git identity was configured by the action
+        run: |
+          EMAIL="$(git config --global user.email || true)"
+          NAME="$(git config --global user.name || true)"
+          echo "email: $EMAIL name: $NAME"
+          if [ "$EMAIL" != "pytorchbot@pytorch.com" ] || [ "$NAME" != "pytorchbot" ]; then
+            echo "FAIL: expected pytorchbot git identity to be configured"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert action failed (no nightly branch / no push permission)
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: expected failure since target repo has no nightly branch and is not writable"
+            exit 1
+          fi
+          echo "PASS"

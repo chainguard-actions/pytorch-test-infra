@@ -1,0 +1,41 @@
+name: Test basic teardown (default, waits for ssh drain)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock docker and who
+        run: |
+          MOCK="$RUNNER_TEMP/mockbin"
+          mkdir -p "$MOCK"
+          LOG="$RUNNER_TEMP/calls.log"
+          : > "$LOG"
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/sh
+          echo "docker \$*" >> "$LOG"
+          case "\$1" in
+            ps) echo "abc123"; echo "def456" ;;
+          esac
+          exit 0
+          EOF
+          cat > "$MOCK/who" <<EOF
+          #!/bin/sh
+          echo "who" >> "$LOG"
+          exit 0
+          EOF
+          chmod +x "$MOCK/docker" "$MOCK/who"
+          echo "$MOCK" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert calls
+        run: |
+          LOG="$RUNNER_TEMP/calls.log"
+          echo "--- calls ---"; cat "$LOG"
+          grep -qx "who" "$LOG" || { echo "FAIL: who was not called (ssh wait skipped)"; exit 1; }
+          [ "$(grep -cx who "$LOG")" = "1" ] || { echo "FAIL: expected exactly one who call"; exit 1; }
+          grep -qx "docker ps -q" "$LOG" || { echo "FAIL: docker ps -q not called"; exit 1; }
+          grep -qx "docker stop abc123 def456" "$LOG" || { echo "FAIL: docker stop not called with container ids"; exit 1; }
+          grep -qx "docker system prune -af" "$LOG" || { echo "FAIL: docker system prune -af not called"; exit 1; }
+          echo "PASS"

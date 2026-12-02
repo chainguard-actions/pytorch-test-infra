@@ -1,0 +1,26 @@
+name: Test missing environment and pip files are tolerated
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          default-packages: "pip"
+          environment-file: tests/fixtures/does-not-exist.yml
+          pip-requirements-file: tests/fixtures/does-not-exist.txt
+      - name: Assert action succeeded and env usable
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: action did not succeed"; exit 1; fi
+          [ -n "$CONDA_RUN" ] || { echo "FAIL: CONDA_RUN empty"; exit 1; }
+          PYV=$($CONDA_RUN python -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+          echo "python: $PYV"
+          if [ "$PYV" != "3.9" ]; then echo "FAIL: expected python 3.9"; exit 1; fi
+          $CONDA_RUN pip --version || { echo "FAIL: pip not available"; exit 1; }
+          echo "PASS"

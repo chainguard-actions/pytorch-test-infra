@@ -1,0 +1,40 @@
+name: Test skip-wait-ssh skips the ssh wait
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock docker and who
+        run: |
+          MOCK="$RUNNER_TEMP/mockbin"
+          mkdir -p "$MOCK"
+          LOG="$RUNNER_TEMP/calls.log"
+          : > "$LOG"
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/sh
+          echo "docker \$*" >> "$LOG"
+          exit 0
+          EOF
+          # who reports an active session; would block if the wait step ran
+          cat > "$MOCK/who" <<EOF
+          #!/bin/sh
+          echo "who" >> "$LOG"
+          echo "user pts/0 2024-01-01 00:00"
+          EOF
+          chmod +x "$MOCK/docker" "$MOCK/who"
+          echo "$MOCK" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        timeout-minutes: 2
+        with:
+          skip-wait-ssh: "true"
+      - name: Assert calls
+        run: |
+          LOG="$RUNNER_TEMP/calls.log"
+          echo "--- calls ---"; cat "$LOG"
+          if grep -qx "who" "$LOG"; then echo "FAIL: who called despite skip-wait-ssh"; exit 1; fi
+          grep -qx "docker ps -q" "$LOG" || { echo "FAIL: docker ps -q not called"; exit 1; }
+          grep -qx "docker system prune -af" "$LOG" || { echo "FAIL: docker system prune -af not called"; exit 1; }
+          echo "PASS"

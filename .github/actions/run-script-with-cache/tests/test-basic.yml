@@ -1,0 +1,34 @@
+name: Test basic script run without cache
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      BUILD_ENV_FILE: /tmp/basic-build-env.sh
+      CONDA_RUN: ""
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare env file and script
+        run: |
+          echo 'export MY_BUILD_VAR=hello-from-env-file' > /tmp/basic-build-env.sh
+          cat > "$GITHUB_WORKSPACE/basic-test-script.sh" <<'EOF'
+          echo "script ran: ${MY_BUILD_VAR}" > /tmp/basic-marker.txt
+          EOF
+      - id: action
+        uses: .
+        with:
+          script: basic-test-script.sh
+      - name: Assert script ran and env file was sourced
+        run: |
+          if [ ! -f /tmp/basic-marker.txt ]; then
+            echo "FAIL: marker file not created; script did not run"
+            exit 1
+          fi
+          ACTUAL="$(cat /tmp/basic-marker.txt)"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "script ran: hello-from-env-file" ]; then
+            echo "FAIL: unexpected marker content"
+            exit 1
+          fi
+          echo "PASS"

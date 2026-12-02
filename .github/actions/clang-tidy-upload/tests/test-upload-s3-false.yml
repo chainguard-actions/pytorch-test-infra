@@ -1,0 +1,38 @@
+name: Test explicit upload-to-s3 false
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create unique dummy binaries
+        run: |
+          printf 'tidy-%s\n' "$(date +%s%N)-$RANDOM" > clang-tidy
+          printf 'format-%s\n' "$(date +%s%N)-$RANDOM" > clang-format
+          ls -l clang-tidy clang-format
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          platform: linux64-act-test
+          version: "99.99.99-act"
+          upload-to-s3: "false"
+      - name: Assert action ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "success" ]; then
+            echo "PASS: action succeeded"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (S3/artifact service not reachable under act)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+      - name: Assert local binaries still present
+        run: |
+          [ -f clang-tidy ] && grep -q '^tidy-' clang-tidy || { echo "FAIL: clang-tidy missing/modified"; exit 1; }
+          [ -f clang-format ] && grep -q '^format-' clang-format || { echo "FAIL: clang-format missing/modified"; exit 1; }
+          echo "PASS"

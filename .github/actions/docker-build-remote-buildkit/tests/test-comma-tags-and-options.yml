@@ -1,0 +1,55 @@
+name: Test comma-separated tags with file, target, cache and push=false
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      FAKE_DOCKER_MODE: success
+      FAKE_DOCKER_LOG: /tmp/fake-docker
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker CLI
+        run: |
+          rm -f /tmp/fake-docker.*
+          mkdir -p /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker/docker" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: " reg.io/a:one , reg.io/a:two "
+          file: docker/Dockerfile.ci
+          target: runtime
+          push: 'false'
+          cache-from: |
+            type=registry,ref=reg.io/a:cache
+          cache-to: |
+            type=registry,ref=reg.io/a:cache,mode=max
+          connect-delay: '0'
+      - name: Assert image output
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "reg.io/a:one" ]; then
+            echo "FAIL: expected reg.io/a:one"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert buildx args
+        run: |
+          cat /tmp/fake-docker.args
+          for want in reg.io/a:one reg.io/a:two --file docker/Dockerfile.ci --target runtime \
+                      --cache-from type=registry,ref=reg.io/a:cache \
+                      --cache-to type=registry,ref=reg.io/a:cache,mode=max; do
+            grep -qxF -- "$want" /tmp/fake-docker.args || { echo "FAIL: missing arg '$want'"; exit 1; }
+          done
+          if grep -qxF -- --push /tmp/fake-docker.args; then
+            echo "FAIL: --push must not be set when push=false"; exit 1
+          fi
+          if [ "$(tail -n1 /tmp/fake-docker.args)" != "." ]; then
+            echo "FAIL: default context '.' should be last arg"; exit 1
+          fi
+          echo "PASS"

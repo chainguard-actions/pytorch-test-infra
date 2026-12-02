@@ -1,0 +1,53 @@
+name: Test checkout with an unregistered ssh-key and ssh-known-hosts
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Generate a throwaway SSH key (not registered on GitHub)
+        id: key
+        run: |
+          TMPK="$(mktemp -d)/id_ed25519"
+          if command -v ssh-keygen >/dev/null 2>&1; then
+            ssh-keygen -t ed25519 -N "" -q -f "$TMPK"
+          else
+            echo "ssh-keygen not available; using placeholder key text"
+            printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\ninvalid\n-----END OPENSSH PRIVATE KEY-----\n' > "$TMPK"
+          fi
+          {
+            echo "private<<EOF_KEY"
+            cat "$TMPK"
+            echo "EOF_KEY"
+          } >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          repository: actions/checkout
+          ref: main
+          path: ssh-target
+          ssh-key: ${{ steps.key.outputs.private }}
+          ssh-known-hosts: |
+            example.invalid ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+          persist-credentials: false
+      - name: Assert unregistered key is rejected (or checkout is valid)
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          COMMIT: ${{ steps.action.outputs.commit }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "commit: $COMMIT"
+          if [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: SSH auth with unregistered key failed as expected"
+          elif [ "$OUTCOME" = "success" ]; then
+            if [ ! -f "$GITHUB_WORKSPACE/ssh-target/action.yml" ]; then
+              echo "FAIL: step succeeded but nothing was checked out"
+              exit 1
+            fi
+            echo "PASS: checkout succeeded and files exist"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
