@@ -10,33 +10,38 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--setup-linux/v20261125-223308** was hardened automatically. 1 finding(s) were identified and resolved across 2 iteration(s).
+Action **pytorch--test-infra--.github--actions--setup-linux/v20261125-223308** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-action.yml has a composite step that points at a mutable branch instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. If that branch changes, different code runs, which is a supply-chain risk. Pin it to a commit SHA.
+The composite step points at a branch instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Whoever controls that branch can change the code this action runs. Pin it to a commit SHA.
 
 Locations:
 
-- `action.yml:90`
+- `action.yml:82`
+
+### github-env-injection (severity: high)
+
+The 'Setup useful environment variables' step builds RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR from the inherited process variable ${RUNNER_TEMP}. The script reads this variable but does not set it, so this check treats it as controlled by the calling workflow. The values are written to $GITHUB_ENV without first running them through `printf '%s' ... | tr -d '\n\r'` (e.g. `echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR}" >> "${GITHUB_ENV}"`). A newline in the value would let it add extra environment variables.
+
+Locations:
+
+- `action.yml:63`
+- `action.yml:68`
+- `action.yml:73`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses
+**Fixes applied:** unpinned-uses, github-env-injection
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/setup-nvidia from @main to commit d50cbade0e174f113111122f50b7a814b9b4c61d. That is the upstream test-infra commit this release was built from, so setup-nvidia now matches the rest of the action.
+Both findings are fixed in action.yml. Nothing was run or tested.
 
-### Iteration 2
-
-**Fixes applied:** github-env-injection
-
-**Notes:**
-
-In the 'Setup useful environment variables' step, each of RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR now has CR/LF removed with printf '%s' ... | tr -d '\n\r' before it is written to $GITHUB_ENV. Nothing else in the step changed: the directories are still created at the same paths.
+- unpinned-uses: `pytorch/test-infra/.github/actions/setup-nvidia@main` now points to d50cbade0e174f113111122f50b7a814b9b4c61d with a `# main` comment. That is the commit this mirror version was built from (upstream_commit), not the current tip of main. I checked that the SHA resolves with lookup_action_sha.
+- github-env-injection: before RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR are written to $GITHUB_ENV, each value now goes through `printf '%s' ... | tr -d '\n\r'` to remove newlines. The rm and mkdir commands still use the original values.
 
