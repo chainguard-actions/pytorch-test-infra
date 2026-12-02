@@ -10,39 +10,42 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261118-220128** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
+Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261118-220128** was hardened automatically. 1 finding(s) were identified and resolved across 3 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-Two composite action steps use branch refs instead of full 40-character commit SHAs: line 31 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and line 115 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'. If that branch changes, the code this action runs changes with it.
+action.yml refers to composite action steps by a branch name instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-uv@main` (line 31) and `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main` (line 114). Pin each one to a commit SHA.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:115`
-
-### github-env-injection (severity: high)
-
-The 'Install dependencies' step writes a value built from the inherited process env var RUNNER_TEMP to $GITHUB_ENV without sanitizing it first: 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. RUNNER_TEMP is not set in this run: block, so under this check it counts as workflow-controlled. Fix: run it through printf '%s' ... | tr -d '\n\r' before the write, and quote "$GITHUB_ENV".
-
-Locations:
-
-- `action.yml:41`
+- `action.yml:114`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses, github-env-injection
+**Fixes applied:** unpinned-uses
 
 **Notes:**
 
-Both findings are fixed in action.yml. I haven't run the action.
+Pinned both composite steps in action.yml from @main to commit bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c, with a trailing '# main (v20261118-220128)' comment so the original ref is still readable. Those steps are pytorch/test-infra/.github/actions/setup-uv (line 31) and get-workflow-job-id (line 114). That SHA is upstream_commit, the pytorch/test-infra commit this action version was built from, so the two sub-actions now match the action's own code instead of following main. I confirmed the SHA resolves in pytorch/test-infra with lookup_action_sha. Nothing else changed and nothing was run.
 
-- **unpinned-uses:** The `setup-uv` and `get-workflow-job-id` steps used `@main`. Both now point to bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c with a `# main` comment. That is the upstream commit this mirror version was built from, and I checked that it exists in pytorch/test-infra. Because it is a fixed commit, the action no longer picks up later changes to the `main` branch.
-- **github-env-injection:** In the 'Install dependencies' step, the `RUNNER_TEMP`-based venv path now goes through `printf '%s' ... | tr -d '\n\r'` before it is written to `$GITHUB_ENV`, and `"$GITHUB_ENV"` is quoted.
+### Iteration 2
 
-I also made two small changes that weren't in the findings. The device-type value, which comes from command output, gets the same newline stripping before its `$GITHUB_ENV` write. And the `DEVICE_NAME` write now quotes `"$GITHUB_ENV"`. Neither changes the values for normal output.
+**Fixes applied:** github-env-injection
+
+**Notes:**
+
+In the 'Install dependencies' step of action.yml, the VIRTUAL_ENV path built from RUNNER_TEMP now has newline and carriage-return characters stripped before it is written to $GITHUB_ENV. $GITHUB_ENV is also quoted now. RUNNER_TEMP never contains those characters in normal use, so the action should behave exactly as before. I haven't run it.
+
+### Iteration 3
+
+**Fixes applied:** github-env-injection
+
+**Notes:**
+
+In action.yml, the 'Get device type' step used to write DEVICE_TYPE to $GITHUB_ENV unfiltered. It now first strips newlines and carriage returns with printf '%s' "$DEVICE_TYPE" | tr -d '\n\r', then writes the result to the quoted "$GITHUB_ENV". I made the same change to the DEVICE_NAME write in 'Get device name'. That one wasn't flagged and its value only comes from fixed strings in the script, but sanitizing it costs nothing. The scripts still run under set -eux and the device-detection logic is untouched. I didn't run the action to test this.
 

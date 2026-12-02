@@ -16,7 +16,7 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ### unpinned-uses (severity: high)
 
-action.yml uses a mutable branch reference instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin it to a commit SHA.
+The composite step references an action by a branch name instead of a commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Whoever controls that branch can change the code this action runs. Pin it to a full 40-character commit SHA.
 
 Locations:
 
@@ -24,7 +24,7 @@ Locations:
 
 ### script-injection (severity: high)
 
-Sub-rule (a): the 'Gather the metadata' step puts the expression `${{ inputs.venv }}` straight into its run: script: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script text before the shell runs, so a crafted input can break out of the quotes and run arbitrary commands. Fix: map inputs.venv to an env variable (e.g. VENV: ${{ inputs.venv }}) and reference it as "$VENV".
+Sub-rule (a): the 'Gather the metadata' step puts the expression `${{ inputs.venv }}` directly into the run script: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script before the shell runs it, so a crafted value could inject shell commands. Pass it through an env variable (e.g. VENV: ${{ inputs.venv }}) and use "$VENV" in the script.
 
 Locations:
 
@@ -55,5 +55,5 @@ Locations:
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/get-workflow-job-id to the full SHA bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c, with a '# main' comment. That is the upstream commit this version was built from, so the sub-action matches the rest of the release; current main is 415810d. Moved inputs.venv into the step's env: block as VENV, and the script now uses "${VENV}" in the check and in the source line. The edits weren't re-scanned or run.
+I pinned pytorch/test-infra/.github/actions/get-workflow-job-id from @main to the full commit SHA bd1d492a2fc0fbc2310fe4ebc4c4250abdbbf25c. This is the upstream_commit given in the request, so the sub-action now comes from the same test-infra commit this action version was built from. I took the SHA from the request and did not resolve it with lookup_action_sha. I also moved ${{ inputs.venv }} out of the 'Gather the metadata' run script into the step's env as VENV, and the script now uses "${VENV}" in both the -n check and the source line. Nothing was run or tested after the changes.
 
