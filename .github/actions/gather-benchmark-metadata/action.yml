@@ -52,7 +52,7 @@ runs:
     - name: Get workflow job id
       if: ${{ inputs.github-token != '' }}
       id: get-job-id
-      uses: pytorch/test-infra/.github/actions/get-workflow-job-id@0569df511711f70601c984fe3a93dac324afc9ce # main
+      uses: pytorch/test-infra/.github/actions/get-workflow-job-id@0569df511711f70601c984fe3a93dac324afc9ce # main @ v20261109-192709
       with:
         github-token: ${{ inputs.github-token }}
 
