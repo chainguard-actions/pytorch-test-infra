@@ -113,8 +113,8 @@ runs:
           # be fixed properly
           DEVICE_TYPE=""
         fi
-        SAFE_DEVICE_TYPE=$(printf '%s' "$DEVICE_TYPE" | tr -d '\n\r')
-        echo "DEVICE_TYPE=$SAFE_DEVICE_TYPE" >> "$GITHUB_ENV"
+        DEVICE_TYPE=$(printf '%s' "$DEVICE_TYPE" | tr -d '\n\r')
+        echo "DEVICE_TYPE=$DEVICE_TYPE" >> "$GITHUB_ENV"
 
     - name: Check that GITHUB_TOKEN is defined
       env:
