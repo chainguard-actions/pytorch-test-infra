@@ -14,22 +14,22 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ## Findings Fixed
 
-### script-injection (severity: high)
-
-Rule (a): the 'Gather the metadata' step puts the expression ${{ inputs.venv }} straight into the run: script, in `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script text before the shell runs, so a crafted input can inject shell commands. Fix: move it into env (e.g. VENV: ${{ inputs.venv }}) and reference it as "$VENV".
-
-Locations:
-
-- `action.yml:58`
-- `action.yml:59`
-
 ### unpinned-uses (severity: high)
 
-The composite step uses a branch ref instead of a full commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`.
+The action points to another action by a branch name, not a commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin it to a full 40-character commit SHA.
 
 Locations:
 
 - `action.yml:38`
+
+### script-injection (severity: high)
+
+Rule (a): the 'Gather the metadata' step puts an `${{ inputs.venv }}` expression straight into the run: script, in `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. GitHub substitutes the value before the shell runs, so a crafted input can inject commands. Pass it through env (e.g. `VENV: ${{ inputs.venv }}`) and use "$VENV" in the script.
+
+Locations:
+
+- `action.yml:57`
+- `action.yml:58`
 
 ### static-inline-injection (severity: high)
 
@@ -51,9 +51,13 @@ Locations:
 
 ### Iteration 1
 
-**Fixes applied:** script-injection, static-inline-injection, unpinned-uses
+**Fixes applied:** unpinned-uses, script-injection, static-inline-injection
 
 **Notes:**
 
-Moved inputs.venv into the step env as VENV and referenced as "${VENV}"; pinned pytorch/test-infra/.github/actions/get-workflow-job-id to upstream commit 7f4a746b35c7ac614b8dbfe3eb8a4e25fd23b3a4 (# main).
+I fixed both issues in action.yml. Nothing has been run or tested.
+
+1. Pinned action: `pytorch/test-infra/.github/actions/get-workflow-job-id@main` now points to the full commit `7f4a746b35c7ac614b8dbfe3eb8a4e25fd23b3a4`, with `# main` kept as a comment. That commit is the upstream_commit given in the request, so the nested action matches the upstream commit this version was built from. Current `main` resolves to `415810dbc9fba1846c86594464a1afc36f361618` instead. I didn't use it because it's newer than this version.
+
+2. Script injection: `inputs.venv` is now passed in through the step's `env:` block as `VENV`. The script checks and sources it as `"${VENV}"`, quoted, so a crafted value can no longer run commands. Nothing else in the step changed.
 
