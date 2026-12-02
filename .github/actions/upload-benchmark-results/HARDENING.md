@@ -10,34 +10,39 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261125-022556** was hardened automatically. 1 finding(s) were identified and resolved across 2 iteration(s).
+Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261125-022556** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-action.yml has composite steps that point to a branch instead of a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'. Anyone who can push to main in that repository can change the code these steps run. Pin both to a commit SHA.
+Composite action steps reference actions by mutable branch instead of a full 40-char commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 115).
 
 Locations:
 
 - `action.yml:31`
 - `action.yml:115`
 
+### github-env-injection (severity: high)
+
+Step 'Install dependencies' writes a value derived from the inherited process env var RUNNER_TEMP to $GITHUB_ENV without first sanitizing it: 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. The script reads RUNNER_TEMP but never sets it. In a composite action, the calling workflow controls the environment, so the check treats this value as untrusted. Fix: run it through printf '%s' ... | tr -d '\n\r' before the write, and quote "$GITHUB_ENV".
+
+Locations:
+
+- `action.yml:41`
+
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses
+**Fixes applied:** unpinned-uses, github-env-injection
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/setup-uv and get-workflow-job-id from @main to 13fc79c71b9a7c86a46d898782991a6418778f0b (the upstream commit for this release, verified via lookup_action_sha), with a '# main' comment.
+I fixed both findings in action.yml.
 
-### Iteration 2
+- **unpinned-uses:** The two `uses:` lines (setup-uv and get-workflow-job-id, both from the same pytorch/test-infra repo) were on `@main`. I pinned them to 13fc79c71b9a7c86a46d898782991a6418778f0b, the upstream commit this mirror version was built from, and left a `# main` comment. I did not resolve `main` with lookup_action_sha: this commit keeps the sub-actions at the same revision as this action, which is likely newer than this release. I did not check that both sub-action paths exist at this commit.
+- **github-env-injection:** The `VIRTUAL_ENV` value is now passed through `printf '%s' | tr -d '\n\r'` before it is written, and `"$GITHUB_ENV"` is quoted.
 
-**Fixes applied:** github-env-injection
-
-**Notes:**
-
-In the 'Install dependencies' step of action.yml, the VIRTUAL_ENV path is now passed through tr -d '\n\r' before it is written to $GITHUB_ENV, and $GITHUB_ENV is now quoted. The value and how the step behaves are unchanged.
+Two extra changes to code the findings didn't flag: the `DEVICE_TYPE` write to `$GITHUB_ENV` gets the same newline stripping (the value comes from command output), and the `DEVICE_NAME` write now quotes `"$GITHUB_ENV"`. Otherwise the action behaves as before, including how `set -u` treats unset variables.
 
