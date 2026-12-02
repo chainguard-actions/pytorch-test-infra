@@ -14,22 +14,22 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ## Findings Fixed
 
-### unpinned-uses (severity: high)
-
-action.yml references an action by a branch, not a commit SHA: 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'. Pin it to a full 40-character commit SHA.
-
-Locations:
-
-- `action.yml:38`
-
 ### script-injection (severity: high)
 
-Rule (a), direct expression interpolation, in the 'Gather the metadata' step. The run block puts an input expression straight into the script: 'if [[ -n "${{ inputs.venv }}" ]]; then' and 'source "${{ inputs.venv }}"'. The expression is filled in before the shell parses the script, so a crafted venv value can inject commands. Move inputs.venv into an env: variable (e.g. VENV) and use "$VENV" in the script.
+Rule (a): the input expression `${{ inputs.venv }}` is placed directly into the run: script of the 'Gather the metadata' step: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script text before bash parses it, so a crafted value can break out of the quotes and run commands. Fix: add `VENV: ${{ inputs.venv }}` to the step's env: block and use `"$VENV"` in the script.
 
 Locations:
 
 - `action.yml:57`
 - `action.yml:58`
+
+### unpinned-uses (severity: high)
+
+A composite step references an action by a mutable branch instead of a full commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin it to a 40-character commit SHA.
+
+Locations:
+
+- `action.yml:38`
 
 ### static-inline-injection (severity: high)
 
@@ -51,9 +51,14 @@ Locations:
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses, script-injection, static-inline-injection
+**Fixes applied:** script-injection, static-inline-injection, unpinned-uses
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/get-workflow-job-id to upstream commit 0569df511711f70601c984fe3a93dac324afc9ce, verified with lookup_action_sha. It keeps a '# main' comment showing the branch it used to track. Moved inputs.venv into the step's env: block as VENV, and the script now reads it as "${VENV}" in both the -n check and the source line. Nothing was run or tested.
+Both findings are fixed in action.yml.
+
+- **Script injection:** the 'Gather the metadata' step no longer pastes `inputs.venv` straight into its shell script. The value now goes into the step's env: block as `VENV`, and the script uses `"${VENV}"` in both the empty-check and the `source` line.
+- **Unpinned `uses:`:** `pytorch/test-infra/.github/actions/get-workflow-job-id` was pinned to `0569df511711f70601c984fe3a93dac324afc9ce`, with `# main` kept as a comment. I took that SHA from the request's upstream_commit (the test-infra commit this version was built from) rather than looking up where `main` points today. The two may differ, so the nested action is pinned to the same commit as the rest of this action.
+
+I haven't run the action or the analysis again to confirm the findings are gone.
 

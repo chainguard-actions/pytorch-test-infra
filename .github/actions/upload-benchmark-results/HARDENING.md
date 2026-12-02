@@ -16,20 +16,20 @@ Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v202611
 
 ### unpinned-uses (severity: high)
 
-Composite action steps use mutable branch refs rather than 40-character commit SHAs: `uses: pytorch/test-infra/.github/actions/setup-uv@main` (line 31) and `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main` (line 116). Pin each one to a full commit SHA.
+action.yml has composite steps whose uses: refs point to a mutable branch, not a 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 125). Pin both to a full commit SHA.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:116`
+- `action.yml:125`
 
 ### github-env-injection (severity: high)
 
-The 'Install dependencies' step writes `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. RUNNER_TEMP is an inherited process env var that this run: script reads but does not set, and it goes to GITHUB_ENV without the `printf '%s' ... | tr -d '\n\r'` sanitization step. Sanitize the value before writing it, and quote "$GITHUB_ENV".
+The 'Install dependencies' step writes 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. RUNNER_TEMP is a process env var the step inherits; this run: script does not set it. Under the check's composite-action rule that makes it workflow-controlled, and it is written to $GITHUB_ENV without the printf '%s' ... | tr -d '\n\r' sanitization. Strip newlines first (e.g. safe=$(printf '%s' "${RUNNER_TEMP}/benchmark-upload-venv" | tr -d '\n\r')), then write it to "$GITHUB_ENV".
 
 Locations:
 
-- `action.yml:41`
+- `action.yml:40`
 
 ## Iteration Notes
 
@@ -39,5 +39,5 @@ Locations:
 
 **Notes:**
 
-Pinned pytorch/test-infra setup-uv and get-workflow-job-id from @main to the upstream commit 0569df511711f70601c984fe3a93dac324afc9ce (the upstream_commit this mirror version was built from). Sanitized VIRTUAL_ENV (and DEVICE_TYPE) with printf | tr -d '\n\r' before writing to GITHUB_ENV, and quoted "$GITHUB_ENV" in all writes.
+I pinned both pytorch/test-infra sub-action uses: refs (setup-uv and get-workflow-job-id) to 0569df511711f70601c984fe3a93dac324afc9ce, with a '# main' comment. That is the upstream_commit this mirror was built from, so the sub-actions match the action's own code. Current main resolves to 415810dbc9fba1846c86594464a1afc36f361618, but I didn't use it because it is newer than the build commit. In the 'Install dependencies' step, the VIRTUAL_ENV value now has newlines stripped with printf '%s' ... | tr -d '\n\r' before it is written to the quoted "$GITHUB_ENV". The value is unchanged. Nothing was run to test these edits.
 
