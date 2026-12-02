@@ -16,7 +16,7 @@ Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v202611
 
 ### unpinned-uses (severity: high)
 
-action.yml has composite steps that use branch refs instead of full 40-character commit SHAs: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'.
+Composite steps in action.yml use actions by a mutable branch ref instead of a 40-character commit SHA: line 31 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and line 115 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'.
 
 Locations:
 
@@ -25,7 +25,7 @@ Locations:
 
 ### github-env-injection (severity: high)
 
-The 'Install dependencies' step runs 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. RUNNER_TEMP comes from the process environment the composite action inherits; the script does not set it. The value is written to $GITHUB_ENV without first passing through printf '%s' ... | tr -d '\n\r'. Fix: set safe=$(printf '%s' "${RUNNER_TEMP}/benchmark-upload-venv" | tr -d '\n\r'), then write "VIRTUAL_ENV=$safe" to "$GITHUB_ENV".
+The 'Install dependencies' step writes a value built from the inherited process env var RUNNER_TEMP to $GITHUB_ENV without the required sanitization: 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. RUNNER_TEMP is read from the environment, not set by this script, so the check counts it as workflow-controlled. Fix: run it through printf '%s' "$VIRTUAL_ENV" | tr -d '\n\r' before writing, and quote "$GITHUB_ENV".
 
 Locations:
 
@@ -39,5 +39,5 @@ Locations:
 
 **Notes:**
 
-Pinned both pytorch/test-infra sub-action uses (setup-uv, get-workflow-job-id) to e9b5b0a4c36ebfde49dec880ae77705038009471 (the upstream commit this version was built from), with '# main' comments. Sanitized the VIRTUAL_ENV value via printf | tr -d '\n\r' before writing to a quoted "$GITHUB_ENV".
+Pinned both pytorch/test-infra sub-action uses (setup-uv, get-workflow-job-id) to upstream commit e9b5b0a4c36ebfde49dec880ae77705038009471 (# v20261103-202628), the same commit this mirror version was built from. The VIRTUAL_ENV value now has newlines stripped before it is written to "$GITHUB_ENV", which is now quoted. The DEVICE_TYPE write had the same pattern, so I sanitized it the same way.
 
