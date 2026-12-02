@@ -16,7 +16,7 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ### script-injection (severity: high)
 
-Rule (a), direct expression interpolation: the 'Gather the metadata' step puts the input expression `${{ inputs.venv }}` straight into its run: script, in `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. Because the value is substituted into the script text before the shell runs, a value containing quotes or `$(...)` will run as shell commands. Fix: add `VENV: ${{ inputs.venv }}` to the step's env: block, then use `"$VENV"` in the script.
+Rule (a): an inputs.venv expression is placed straight into the run: script of the 'Gather the metadata' step: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The template is filled in before bash parses the script, so a crafted venv value can break out of the quotes and run its own commands. Fix: pass the input through env (VENV: ${{ inputs.venv }}) and use "$VENV" in the script.
 
 Locations:
 
@@ -25,7 +25,7 @@ Locations:
 
 ### unpinned-uses (severity: high)
 
-A composite step references an action by a branch name, which can change at any time, instead of a fixed commit: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Fix: pin it to a full 40-character commit SHA.
+A composite step uses a mutable branch ref instead of a full commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`.
 
 Locations:
 
@@ -55,11 +55,5 @@ Locations:
 
 **Notes:**
 
-I fixed all four findings in action.yml.
-
-1. Script injection (`script-injection` and both `static-inline-injection` findings): the 'Gather the metadata' step no longer puts `${{ inputs.venv }}` straight into its shell script. I added `VENV: ${{ inputs.venv }}` to the step's env: block and changed the script to use `"${VENV}"` in both the `-n` check and the `source` line. The script runs under bash, so this syntax is correct.
-
-2. Unpinned action (`unpinned-uses`): the step that used `pytorch/test-infra/.github/actions/get-workflow-job-id@main` now points at the fixed commit 6f7274a0eff04dd4f8ada574e4e144610cece2c8, with a trailing comment noting it was `main`. That is the upstream commit this version (v20261112-155209) was built from, and a SHA lookup returned the same commit. One thing to know: the step now runs that commit's copy of get-workflow-job-id, not whatever is currently on `main`.
-
-I haven't run the action after these edits.
+Moved inputs.venv into the step's env as VENV, and the script now uses "${VENV}" in the check and the source line. The get-workflow-job-id sub-action was on @main; it is now pinned to the upstream commit this version was built from (6f7274a0eff04dd4f8ada574e4e144610cece2c8 # main), so it matches this release rather than whatever main currently points to (415810db...). No other files were changed and nothing was run to test the edits.
 

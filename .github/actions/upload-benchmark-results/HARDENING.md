@@ -16,16 +16,16 @@ Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v202611
 
 ### unpinned-uses (severity: high)
 
-Composite action steps use mutable branch refs instead of full 40-char commit SHAs: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 115).
+Composite action steps use mutable branch refs instead of full 40-char commit SHAs: `uses: pytorch/test-infra/.github/actions/setup-uv@main` (line 31) and `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main` (line 116).
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:115`
+- `action.yml:116`
 
 ### github-env-injection (severity: high)
 
-Step 'Install dependencies' writes the inherited process env var RUNNER_TEMP to $GITHUB_ENV with no sanitization: 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. The script reads RUNNER_TEMP but does not compute it. A composite action inherits its env from the calling workflow, so this value counts as workflow-controlled. Strip newlines first, e.g. safe=$(printf '%s' "$RUNNER_TEMP/benchmark-upload-venv" | tr -d '\n\r'), then write VIRTUAL_ENV=$safe to "$GITHUB_ENV".
+The 'Install dependencies' step writes `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. RUNNER_TEMP is an inherited process env var that this script reads but does not set, and it goes into $GITHUB_ENV without the `printf '%s' ... | tr -d '\n\r'` sanitization step first. The runner normally sets this variable, so the real risk is low. The check's rule still flags it, so it should be sanitized (and $GITHUB_ENV should be quoted).
 
 Locations:
 
@@ -39,11 +39,5 @@ Locations:
 
 **Notes:**
 
-I fixed both findings in action.yml.
-
-1. Unpinned `uses:` references: the two sub-actions (setup-uv and get-workflow-job-id) used to point at `@main`. Both now point at commit 6f7274a0eff04dd4f8ada574e4e144610cece2c8 with a `# v20261112-155209` comment. That is the upstream commit this version was built from, and I confirmed it exists with lookup_action_sha, so the sub-actions match the action's own version instead of following main.
-
-2. Unsanitized write to `$GITHUB_ENV`: the 'Install dependencies' step now strips newlines and carriage returns from the venv path before writing it (`tr -d '\n\r'`), and it writes `VIRTUAL_ENV=$safe_venv` to a quoted `"$GITHUB_ENV"`. The pipe-to-`tr` can't hide an error here because the command before it is the built-in printf, not a command that might fail.
-
-I haven't run the action or the analysis again to check the result.
+Pinned the two pytorch/test-infra sub-actions, setup-uv and get-workflow-job-id, to the upstream commit 6f7274a0eff04dd4f8ada574e4e144610cece2c8 (v20261112-155209) in place of @main. lookup_action_sha returned that same SHA. In the Install dependencies step, the VIRTUAL_ENV value now goes through printf | tr -d '\n\r' before it is written, and $GITHUB_ENV is quoted. I also quoted $GITHUB_ENV in the DEVICE_NAME write and stripped newlines from DEVICE_TYPE before writing it, since that value comes from command output. DEVICE_TYPE keeps its set -u behavior: if it was never set, the step still fails as it did before.
 
