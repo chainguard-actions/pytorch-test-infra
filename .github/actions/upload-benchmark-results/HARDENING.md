@@ -10,13 +10,13 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261119-192116** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
+Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261119-192116** was hardened automatically. 2 finding(s) were identified and resolved across 2 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-action.yml points two composite steps at the mutable branch ref @main instead of a full 40-character commit SHA: line 31 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and line 115 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'.
+Composite action steps use mutable branch refs instead of full 40-char commit SHAs: line 31 `uses: pytorch/test-infra/.github/actions/setup-uv@main` and line 115 `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin each to a commit SHA (e.g. `@<sha> # main`).
 
 Locations:
 
@@ -25,7 +25,7 @@ Locations:
 
 ### github-env-injection (severity: high)
 
-The 'Install dependencies' step writes to $GITHUB_ENV using RUNNER_TEMP, an env var the composite action inherits and does not set in its own script: 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. The value is not first cleaned with printf '%s' ... | tr -d '\n\r', so a newline in the inherited value could inject extra environment variables.
+Step 'Install dependencies' writes a value built from the inherited process env var RUNNER_TEMP to $GITHUB_ENV with no sanitization: `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. RUNNER_TEMP is not set inside this run: script. Under this check, composite actions treat inherited env as workflow-controlled. Clean the value first, e.g. `safe=$(printf '%s' "${RUNNER_TEMP}/benchmark-upload-venv" | tr -d '\n\r'); echo "VIRTUAL_ENV=$safe" >> "$GITHUB_ENV"`.
 
 Locations:
 
@@ -39,5 +39,13 @@ Locations:
 
 **Notes:**
 
-Pinned setup-uv and get-workflow-job-id sub-actions to upstream commit 7f4a746b35c7ac614b8dbfe3eb8a4e25fd23b3a4 (the commit this version was built from, keeping the action and its sibling actions consistent) instead of @main. The VIRTUAL_ENV value written to GITHUB_ENV now goes through printf '%s' | tr -d '\n\r' first, and $GITHUB_ENV is quoted.
+Pinned setup-uv and get-workflow-job-id (pytorch/test-infra sub-actions) to upstream commit 7f4a746b35c7ac614b8dbfe3eb8a4e25fd23b3a4 (verified), with '# main' comment. Sanitized the VIRTUAL_ENV value written to $GITHUB_ENV with tr -d '\n\r' and quoted $GITHUB_ENV.
+
+### Iteration 2
+
+**Fixes applied:** github-env-injection
+
+**Notes:**
+
+In the 'Get device type' step, DEVICE_TYPE now has newlines stripped with printf '%s' | tr -d '\n\r' before it is written to the quoted "$GITHUB_ENV". I made the same change to the DEVICE_NAME write in the 'Get device name' step. The values are captured the same way as before, so command failures still stop the step under set -e, and an unset variable still fails under set -u.
 
