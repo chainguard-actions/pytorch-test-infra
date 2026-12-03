@@ -14,22 +14,22 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ## Findings Fixed
 
+### unpinned-uses (severity: high)
+
+The composite step points to a branch, not a commit SHA: 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'. Whoever controls that branch can change the code this action runs. Pin it to a full 40-character commit SHA.
+
+Locations:
+
+- `action.yml:38`
+
 ### script-injection (severity: high)
 
-Rule (a): an inputs.venv expression is placed straight into the run: script of the 'Gather the metadata' step: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The template is filled in before bash parses the script, so a crafted venv value can break out of the quotes and run its own commands. Fix: pass the input through env (VENV: ${{ inputs.venv }}) and use "$VENV" in the script.
+Rule (a), direct expression interpolation. The 'Gather the metadata' step puts an input expression straight into the run script: 'if [[ -n "${{ inputs.venv }}" ]]; then' and 'source "${{ inputs.venv }}"'. The expression is substituted before the shell runs, so a crafted venv value can inject shell commands. Move inputs.venv into an env: variable (for example VENV_PATH) and use "$VENV_PATH" in the script.
 
 Locations:
 
 - `action.yml:57`
 - `action.yml:58`
-
-### unpinned-uses (severity: high)
-
-A composite step uses a mutable branch ref instead of a full commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`.
-
-Locations:
-
-- `action.yml:38`
 
 ### static-inline-injection (severity: high)
 
@@ -51,9 +51,9 @@ Locations:
 
 ### Iteration 1
 
-**Fixes applied:** script-injection, static-inline-injection, unpinned-uses
+**Fixes applied:** unpinned-uses, script-injection, static-inline-injection
 
 **Notes:**
 
-Moved inputs.venv into the step's env as VENV, and the script now uses "${VENV}" in the check and the source line. The get-workflow-job-id sub-action was on @main; it is now pinned to the upstream commit this version was built from (6f7274a0eff04dd4f8ada574e4e144610cece2c8 # main), so it matches this release rather than whatever main currently points to (415810db...). No other files were changed and nothing was run to test the edits.
+Pinned the get-workflow-job-id step to 6f7274a0eff04dd4f8ada574e4e144610cece2c8 (# main). This is the upstream test-infra commit this version was built from, and I checked it resolves in pytorch/test-infra. Moved inputs.venv into a VENV_PATH env var and changed the script to test and source "${VENV_PATH}". Nothing was run to test this.
 

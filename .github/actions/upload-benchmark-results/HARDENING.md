@@ -10,26 +10,34 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261112-155209** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
+Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261112-155209** was hardened automatically. 3 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-Composite action steps use mutable branch refs instead of full 40-char commit SHAs: `uses: pytorch/test-infra/.github/actions/setup-uv@main` (line 31) and `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main` (line 116).
+Two composite steps in action.yml point at a mutable branch instead of a full 40-character commit SHA: line 31 `uses: pytorch/test-infra/.github/actions/setup-uv@main` and line 115 `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Whatever is pushed to that branch runs in every caller. Pin both to a commit SHA.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:116`
+- `action.yml:115`
 
 ### github-env-injection (severity: high)
 
-The 'Install dependencies' step writes `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. RUNNER_TEMP is an inherited process env var that this script reads but does not set, and it goes into $GITHUB_ENV without the `printf '%s' ... | tr -d '\n\r'` sanitization step first. The runner normally sets this variable, so the real risk is low. The check's rule still flags it, so it should be sanitized (and $GITHUB_ENV should be quoted).
+The 'Install dependencies' step writes `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. This script does not set RUNNER_TEMP; it reads it from the environment it inherits. In a composite action that environment comes from the calling workflow, so the check treats it as workflow-controlled. The value is not sanitized with `printf '%s' ... | tr -d '\n\r'` before the write.
 
 Locations:
 
 - `action.yml:41`
+
+### github-env-injection (severity: high)
+
+The 'Get device type' step writes `echo "DEVICE_TYPE=$DEVICE_TYPE" >> $GITHUB_ENV` without sanitizing it (`printf '%s' ... | tr -d '\n\r'`). Which branch sets DEVICE_TYPE depends on DEVICE_NAME, an inherited env var. If DEVICE_NAME matches none of the branches, the script never sets DEVICE_TYPE, so it writes whatever DEVICE_TYPE the calling workflow passed in. Even when it is set, the value is command output (nvidia-smi, rocminfo, lscpu, etc.) that goes into GITHUB_ENV without newlines being stripped.
+
+Locations:
+
+- `action.yml:98`
 
 ## Iteration Notes
 
@@ -39,5 +47,11 @@ Locations:
 
 **Notes:**
 
-Pinned the two pytorch/test-infra sub-actions, setup-uv and get-workflow-job-id, to the upstream commit 6f7274a0eff04dd4f8ada574e4e144610cece2c8 (v20261112-155209) in place of @main. lookup_action_sha returned that same SHA. In the Install dependencies step, the VIRTUAL_ENV value now goes through printf | tr -d '\n\r' before it is written, and $GITHUB_ENV is quoted. I also quoted $GITHUB_ENV in the DEVICE_NAME write and stripped newlines from DEVICE_TYPE before writing it, since that value comes from command output. DEVICE_TYPE keeps its set -u behavior: if it was never set, the step still fails as it did before.
+I fixed all three findings in action.yml. I haven't run the action, so none of this is tested yet.
+
+- **Unpinned actions:** the setup-uv and get-workflow-job-id steps now point at pytorch/test-infra commit 6f7274a0eff04dd4f8ada574e4e144610cece2c8 (labelled # v20261112-155209). That's the upstream commit this version was built from, and I confirmed the SHA exists in pytorch/test-infra. Both used `@main` before.
+- **VIRTUAL_ENV write:** the value is now passed through `printf '%s' | tr -d '\n\r'` before it goes into $GITHUB_ENV, and $GITHUB_ENV is now quoted.
+- **DEVICE_TYPE write:** same newline stripping and quoting. If DEVICE_TYPE is never set, the step still fails under `set -u`, as it did upstream.
+
+I left the DEVICE_NAME write alone because it only ever writes fixed values chosen inside the script.
 

@@ -16,21 +16,21 @@ Action **pytorch--test-infra--.github--actions--setup-linux/v20261112-155209** w
 
 ### unpinned-uses (severity: high)
 
-The composite step points at a branch, not a full commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Anyone who can push to that branch can change the code this action runs. Pin it to a 40-character commit SHA.
+A composite action step references a mutable branch ref, not a 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Pin it to a full commit SHA.
 
 Locations:
 
-- `action.yml:91`
+- `action.yml:86`
 
 ### github-env-injection (severity: high)
 
-The 'Setup useful environment variables' step builds values from the inherited process env var RUNNER_TEMP (for example `RUNNER_ARTIFACT_DIR="${RUNNER_TEMP}/artifacts"`). It writes them to $GITHUB_ENV without the `printf '%s' ... | tr -d '\n\r'` sanitization step (`echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR}" >> "${GITHUB_ENV}"`, and the same for RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR). The variable is not computed inside this script, so the check treats it as workflow-controlled. Strip newlines from each value before writing it.
+The 'Setup useful environment variables' step builds RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR from the inherited process env var RUNNER_TEMP. The script reads this variable but does not set it. It then writes the results to $GITHUB_ENV, e.g. `echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR}" >> "${GITHUB_ENV}"`, with no `printf '%s' ... | tr -d '\n\r'` sanitization first. Under case (e), env inherited by a composite action counts as workflow-controlled, so a value containing a newline could inject extra environment variables.
 
 Locations:
 
-- `action.yml:66`
-- `action.yml:71`
-- `action.yml:76`
+- `action.yml:65`
+- `action.yml:70`
+- `action.yml:75`
 
 ## Iteration Notes
 
@@ -40,5 +40,9 @@ Locations:
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/setup-nvidia to 6f7274a0eff04dd4f8ada574e4e144610cece2c8, the upstream commit this action version was built from, so the nested action matches this release (# main kept as a comment). Strip newlines with printf '%s' | tr -d '\n\r' before writing RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR to GITHUB_ENV.
+I fixed both findings in action.yml. Nothing was run or tested.
+
+1. unpinned-uses: the setup-nvidia step used `pytorch/test-infra/.github/actions/setup-nvidia@main`. It is now pinned to `6f7274a0eff04dd4f8ada574e4e144610cece2c8 # main`. That SHA is the upstream commit given in the request, the test-infra commit this action version was built from. I did not use lookup_action_sha, so it is not the current tip of `main`.
+
+2. github-env-injection: the 'Setup useful environment variables' step now strips newlines and carriage returns from RUNNER_TEMP with `printf '%s' ... | tr -d '\n\r'` before using it to build the three directory paths. Each path is also stripped again before it is written to $GITHUB_ENV. The directories created and the variable names written are the same as before.
 

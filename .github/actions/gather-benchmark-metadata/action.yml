@@ -61,7 +61,6 @@ runs:
       shell: bash
       env:
         SCHEMA_VERSION: ${{ inputs.schema-version }}
-        VENV: ${{ inputs.venv }}
         REPO: ${{ github.repository }}
         HEAD_BRANCH: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.ref }}
         HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
@@ -69,11 +68,12 @@ runs:
         RUN_ATTEMPT: ${{ github.run_attempt }}
         JOB_ID: ${{ inputs.github-token != '' && steps.get-job-id.outputs.job-id || '0' }}
         JOB_NAME: ${{ inputs.github-token != '' && steps.get-job-id.outputs.job-name || '' }}
+        VENV_PATH: ${{ inputs.venv }}
       run: |
         set -eux
 
-        if [[ -n "${VENV}" ]]; then
-          source "${VENV}"
+        if [[ -n "${VENV_PATH}" ]]; then
+          source "${VENV_PATH}"
         fi
 
         python3 "${GITHUB_ACTION_PATH}/../../scripts/benchmarks/gather_metadata.py" \
