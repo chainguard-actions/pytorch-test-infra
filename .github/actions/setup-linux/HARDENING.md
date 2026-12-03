@@ -16,15 +16,15 @@ Action **pytorch--test-infra--.github--actions--setup-linux/v20261103-202628** w
 
 ### unpinned-uses (severity: high)
 
-Composite step references an action by mutable branch ref instead of a 40-char commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`.
+A composite step uses a branch ref instead of a full commit SHA: `uses: pytorch/test-infra/.github/actions/setup-nvidia@main`. Whoever controls the `main` branch decides what code runs in this step. Pin it to a 40-character commit SHA.
 
 Locations:
 
-- `action.yml:90`
+- `action.yml:91`
 
 ### github-env-injection (severity: high)
 
-Step 'Setup useful environment variables' writes values derived from the inherited process env var RUNNER_TEMP (not computed within the run block) to $GITHUB_ENV without the `printf '%s' ... | tr -d '\n\r'` sanitization step: e.g. `echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR}" >> "${GITHUB_ENV}"` (also RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR on lines 71 and 76).
+The step 'Setup useful environment variables' writes values built from the inherited process env var RUNNER_TEMP to $GITHUB_ENV without first removing newlines (`printf '%s' ... | tr -d '\n\r'`). RUNNER_TEMP is not set by this run: script. The affected lines are `echo "RUNNER_ARTIFACT_DIR=${RUNNER_ARTIFACT_DIR}" >> "${GITHUB_ENV}"` and the matching writes for RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR. Each value should be passed through the tr -d newline filter before it is written.
 
 Locations:
 
@@ -40,5 +40,5 @@ Locations:
 
 **Notes:**
 
-Pinned pytorch/test-infra/.github/actions/setup-nvidia to e9b5b0a4c36ebfde49dec880ae77705038009471, the upstream commit this version was built from, so the sub-action matches this release. Sanitized RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR with printf '%s' | tr -d '\n\r' before writing them to $GITHUB_ENV.
+Pinned pytorch/test-infra/.github/actions/setup-nvidia from @main to the upstream commit e9b5b0a4c36ebfde49dec880ae77705038009471 (# v20261103-202628), the same commit this action version was built from, which keeps the two consistent. In 'Setup useful environment variables', RUNNER_ARTIFACT_DIR, RUNNER_TEST_RESULTS_DIR and RUNNER_DOCS_DIR each pass through printf '%s' | tr -d '\n\r' before being written to $GITHUB_ENV; the rm/mkdir lines are unchanged. The edited action was not run or tested.
 
