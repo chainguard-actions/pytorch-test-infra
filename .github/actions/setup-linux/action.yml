@@ -104,10 +104,10 @@ runs:
         if lspci -v | grep -e 'controller.*NVIDIA' >/dev/null 2>/dev/null; then
           needs=1
         fi
-        echo "does=${needs}" >> $GITHUB_OUTPUT
+        echo "does=${needs}" >> "$GITHUB_OUTPUT"
 
     - name: Install nvidia driver, nvidia-docker runtime, set GPU_FLAG
-      uses: pytorch/test-infra/.github/actions/setup-nvidia@0569df511711f70601c984fe3a93dac324afc9ce # main (v20261109-192709)
+      uses: pytorch/test-infra/.github/actions/setup-nvidia@0569df511711f70601c984fe3a93dac324afc9ce # main (upstream commit v20261109-192709)
       if: ${{ steps.needs-nvidia-driver.outputs.does == 1 && steps.check_container_runner.outputs.IN_CONTAINER_RUNNER == 'false'}}
 
     - name: Set GPU_FLAG if in a container that has a NVIDIA GPU
