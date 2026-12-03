@@ -1,0 +1,44 @@
+name: Test late report reading the list from a file
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:8765/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: mock-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock OIDC + relay server
+        run: |
+          rm -rf /tmp/relay && mkdir -p /tmp/relay
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 8765 /tmp/relay > /tmp/relay-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8765/health >/dev/null; then echo "mock up"; exit 0; fi
+            sleep 1
+          done
+          cat /tmp/relay-server.log
+          echo "FAIL: mock server did not start"
+          exit 1
+      - id: action
+        uses: .
+        with:
+          event-type: late-report
+          callback-url: http://127.0.0.1:8765/callback
+          triage-verdict-list: '@tests/fixtures/late-reports.json'
+      - name: Assert late report payload came from file
+        run: |
+          cat /tmp/relay/requests.jsonl || { echo "FAIL: no request recorded"; exit 1; }
+          python3 - <<'EOF'
+          import json, sys
+          lines = open("/tmp/relay/requests.jsonl").read().splitlines()
+          def fail(msg):
+              print("FAIL:", msg); sys.exit(1)
+          if len(lines) != 1: fail(f"expected 1 request, got {len(lines)}")
+          b = json.loads(lines[0])["body"]
+          if b["event_type"] != "late-report": fail("event_type")
+          if len(b["reports"]) != 1: fail("report count")
+          if b["reports"][0]["delivery_id"] != "file-d1": fail("delivery_id")
+          if b["reports"][0]["triage_verdict"]["category"] != "infra": fail("verdict")
+          print("PASS")
+          EOF

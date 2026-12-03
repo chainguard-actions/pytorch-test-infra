@@ -1,0 +1,82 @@
+name: Test all buildx inputs with push=false
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cp tests/fixtures/fake-docker.sh "$RUNNER_TEMP/fakebin/docker"
+          chmod +x "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          echo "FAKE_DOCKER_LOG=$RUNNER_TEMP/docker-args" >> "$GITHUB_ENV"
+          echo "FAKE_DOCKER_MODE=ok" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          tags: |
+            registry.example.com/app:v1
+
+            registry.example.com/app:v1-extra
+          context: tests/fixtures
+          file: tests/fixtures/Dockerfile.custom
+          target: builder
+          build-args: |
+            FOO=bar
+            BAZ=qux
+          labels: |
+            org.opencontainers.image.title=app
+          cache-from: |
+            type=registry,ref=registry.example.com/app:cache
+          cache-to: |
+            type=registry,ref=registry.example.com/app:cache,mode=max
+          push: 'false'
+          connect-delay: '0'
+      - name: Assert image output
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "registry.example.com/app:v1" ]; then
+            echo "FAIL: expected first tag"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert buildx args
+        run: |
+          cat "$FAKE_DOCKER_LOG"
+          ARGS=" $(tr '\n' ' ' < "$FAKE_DOCKER_LOG")"
+          for want in \
+            " --tag registry.example.com/app:v1 " \
+            " --tag registry.example.com/app:v1-extra " \
+            " --file tests/fixtures/Dockerfile.custom " \
+            " --target builder " \
+            " --build-arg FOO=bar " \
+            " --build-arg BAZ=qux " \
+            " --label org.opencontainers.image.title=app " \
+            " --cache-from type=registry,ref=registry.example.com/app:cache " \
+            " --cache-to type=registry,ref=registry.example.com/app:cache,mode=max " \
+            " --platform linux/"; do
+            case "$ARGS" in
+              *"$want"*) echo "ok: '$want'" ;;
+              *) echo "FAIL: missing '$want'"; exit 1 ;;
+            esac
+          done
+          TAGS="$(grep -cx -- '--tag' "$FAKE_DOCKER_LOG")"
+          if [ "$TAGS" != "2" ]; then
+            echo "FAIL: expected 2 --tag args, got $TAGS"
+            exit 1
+          fi
+          if grep -qx -- '--push' "$FAKE_DOCKER_LOG"; then
+            echo "FAIL: --push must not be passed when push=false"
+            exit 1
+          fi
+          LAST="$(tail -n1 "$FAKE_DOCKER_LOG")"
+          if [ "$LAST" != "tests/fixtures" ]; then
+            echo "FAIL: expected context 'tests/fixtures', got '$LAST'"
+            exit 1
+          fi
+          echo "PASS"

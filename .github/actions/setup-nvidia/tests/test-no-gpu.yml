@@ -1,0 +1,27 @@
+name: Test no GPU detected
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure no container markers
+        run: |
+          if [ "$(id -u)" = 0 ]; then rm -f /.inarc /.incontainer; else sudo rm -f /.inarc /.incontainer || true; fi
+      - id: action
+        uses: .
+      - name: Assert outputs and env
+        env:
+          HAS: ${{ steps.action.outputs.has-nvidia }}
+          INC: ${{ steps.action.outputs.in-container-runner }}
+        run: |
+          echo "has-nvidia: $HAS"
+          echo "in-container-runner: $INC"
+          echo "HAS_NVIDIA_GPU: ${HAS_NVIDIA_GPU:-<unset>}"
+          echo "GPU_FLAG: ${GPU_FLAG:-<unset>}"
+          if [ "$HAS" != "false" ]; then echo "FAIL: expected has-nvidia=false"; exit 1; fi
+          if [ "$INC" != "false" ]; then echo "FAIL: expected in-container-runner=false"; exit 1; fi
+          if [ "$HAS_NVIDIA_GPU" != "false" ]; then echo "FAIL: expected HAS_NVIDIA_GPU=false"; exit 1; fi
+          if [ -n "${GPU_FLAG:-}" ]; then echo "FAIL: GPU_FLAG should be unset"; exit 1; fi
+          echo "PASS"

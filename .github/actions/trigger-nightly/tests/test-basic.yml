@@ -1,0 +1,87 @@
+name: Test basic nightly commit creation
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Create a local fake remote with main and nightly branches
+        run: |
+          set -e
+          REMOTE=/tmp/fake-remote-basic.git
+          SEED=/tmp/seed-basic
+          rm -rf "$REMOTE" "$SEED"
+          git init --bare "$REMOTE"
+          git init "$SEED"
+          cd "$SEED"
+          git config user.email "seed@example.com"
+          git config user.name "Seed"
+          git checkout -b nightly
+          echo "old nightly" > file.txt
+          git add file.txt
+          git commit -m "old nightly"
+          git checkout -b main
+          echo "main content" > file.txt
+          echo "extra" > extra.txt
+          git add file.txt extra.txt
+          git commit -m "main commit"
+          git push "$REMOTE" main nightly
+          echo "MAIN_SHA=$(git rev-parse main)" >> "$GITHUB_ENV"
+          echo "MAIN_TREE=$(git rev-parse 'main^{tree}')" >> "$GITHUB_ENV"
+          echo "OLD_NIGHTLY_SHA=$(git rev-parse nightly)" >> "$GITHUB_ENV"
+          # Redirect the fake GitHub repo URL to the local bare repo (never touches GitHub)
+          git config --global url."file://$REMOTE".insteadOf "https://github.com/test-owner/test-repo-basic"
+
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+          repository: test-owner/test-repo-basic
+          ref: main
+          path: nightly-checkout
+
+      - name: Assert nightly branch was updated correctly
+        run: |
+          REMOTE=/tmp/fake-remote-basic.git
+          NEW_NIGHTLY=$(git --git-dir="$REMOTE" rev-parse nightly)
+          echo "old nightly: $OLD_NIGHTLY_SHA"
+          echo "new nightly: $NEW_NIGHTLY"
+          if [ "$NEW_NIGHTLY" = "$OLD_NIGHTLY_SHA" ]; then
+            echo "FAIL: nightly branch was not updated"
+            exit 1
+          fi
+          PARENT=$(git --git-dir="$REMOTE" rev-parse "nightly^1")
+          echo "parent: $PARENT"
+          if [ "$PARENT" != "$OLD_NIGHTLY_SHA" ]; then
+            echo "FAIL: new nightly commit parent should be old nightly"
+            exit 1
+          fi
+          TREE=$(git --git-dir="$REMOTE" rev-parse "nightly^{tree}")
+          echo "tree: $TREE (expected $MAIN_TREE)"
+          if [ "$TREE" != "$MAIN_TREE" ]; then
+            echo "FAIL: nightly tree does not match main tree"
+            exit 1
+          fi
+          MSG=$(git --git-dir="$REMOTE" log -1 --format=%s nightly)
+          echo "message: $MSG"
+          case "$MSG" in
+            *"nightly release (${MAIN_SHA})"*) ;;
+            *) echo "FAIL: commit message missing expected text"; exit 1 ;;
+          esac
+          if ! echo "$MSG" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2} nightly release'; then
+            echo "FAIL: commit message missing date prefix"
+            exit 1
+          fi
+          AUTHOR=$(git --git-dir="$REMOTE" log -1 --format='%an <%ae>' nightly)
+          echo "author: $AUTHOR"
+          if [ "$AUTHOR" != "pytorchbot <pytorchbot@pytorch.com>" ]; then
+            echo "FAIL: unexpected author"
+            exit 1
+          fi
+          if [ ! -f "$GITHUB_WORKSPACE/nightly-checkout/extra.txt" ]; then
+            echo "FAIL: checkout path missing expected file"
+            exit 1
+          fi
+          echo "PASS"

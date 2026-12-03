@@ -1,0 +1,39 @@
+name: Test cache miss runs script
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      BUILD_ENV_FILE: /tmp/build_env_cache.sh
+      CONDA_RUN: ""
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare env file, script and unique key
+        id: prep
+        run: |
+          echo 'export CACHE_VAR=cache-ok' > "$BUILD_ENV_FILE"
+          cat > /tmp/cache-script.sh <<'EOF'
+          mkdir -p act-cache-dir
+          echo "${CACHE_VAR}" > act-cache-dir/out.txt
+          EOF
+          echo "key=act-test-$(date +%s%N)-$RANDOM" >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        with:
+          cache-path: act-cache-dir
+          cache-key: ${{ steps.prep.outputs.key }}
+          script: /tmp/cache-script.sh
+      - name: Assert script ran on cache miss
+        run: |
+          F="$GITHUB_WORKSPACE/act-cache-dir/out.txt"
+          if [ ! -f "$F" ]; then
+            echo "FAIL: script output not found"
+            exit 1
+          fi
+          echo "content: $(cat "$F")"
+          if [ "$(cat "$F")" != "cache-ok" ]; then
+            echo "FAIL: unexpected content"
+            exit 1
+          fi
+          echo "PASS"

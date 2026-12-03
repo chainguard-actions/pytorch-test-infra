@@ -1,0 +1,86 @@
+name: Test setup-linux inside a container runner
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Mark as container runner and install mock binaries
+        run: |
+          set -e
+          touch /.incontainer 2>/dev/null || sudo touch /.incontainer
+          ls -l /.incontainer
+          MOCK="$RUNNER_TEMP/mockbin"
+          mkdir -p "$MOCK"
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          : > "$LOG"
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+
+          cat > "$MOCK/curl" <<EOF
+          #!/bin/bash
+          echo "curl \$*" >> "$LOG"
+          case "\$*" in
+            *169.254.169.254*) echo "mock-value"; exit 0 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+
+          cat > "$MOCK/aws" <<EOF
+          #!/bin/bash
+          echo "aws \$*" >> "$LOG"
+          case "\$*" in
+            "sts get-caller-identity"*)
+              printf '{\n    "Account": "210987654321",\n    "Arn": "arn:aws:iam::210987654321:user/test"\n}\n'
+              ;;
+            "ecr get-login-password"*) echo "mock-ecr-password" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/bash
+          echo "docker \$*" >> "$LOG"
+          if [ "\$1" = login ]; then cat >/dev/null; echo "Login Succeeded"; fi
+          exit 0
+          EOF
+
+          cat > "$MOCK/sudo" <<'EOF'
+          #!/bin/bash
+          exec "$@"
+          EOF
+
+          cat > "$MOCK/lspci" <<EOF
+          #!/bin/bash
+          echo "lspci \$*" >> "$LOG"
+          EOF
+
+          chmod +x "$MOCK"/*
+          echo "$MOCK" >> "$GITHUB_PATH"
+
+      - id: action
+        uses: .
+
+      - name: Cleanup container marker
+        if: always()
+        run: rm -f /.incontainer 2>/dev/null || sudo rm -f /.incontainer || true
+
+      - name: Assert env setup and container-specific behavior
+        run: |
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          cat "$LOG"
+          fail=0
+          [ "$RUNNER_ARTIFACT_DIR" = "${RUNNER_TEMP}/artifacts" ] && [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL: RUNNER_ARTIFACT_DIR"; fail=1; }
+          [ "$RUNNER_TEST_RESULTS_DIR" = "${RUNNER_TEMP}/test-results" ] && [ -d "$RUNNER_TEST_RESULTS_DIR" ] || { echo "FAIL: RUNNER_TEST_RESULTS_DIR"; fail=1; }
+          [ "$RUNNER_DOCS_DIR" = "${RUNNER_TEMP}/docs" ] && [ -d "$RUNNER_DOCS_DIR" ] || { echo "FAIL: RUNNER_DOCS_DIR"; fail=1; }
+          grep -q 'docker login --username AWS --password-stdin 210987654321.dkr.ecr.us-east-1.amazonaws.com' "$LOG" || { echo "FAIL: ECR login missing"; fail=1; }
+          if grep -q 'docker system prune' "$LOG"; then echo "FAIL: prune should be skipped in container runner"; fail=1; fi
+          if grep -q 'lspci' "$LOG"; then echo "FAIL: lspci check should be skipped in container runner"; fail=1; fi
+          if ! compgen -G "/dev/nvidia[0-9]" >/dev/null && [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG set without NVIDIA device: '$GPU_FLAG'"; fail=1
+          fi
+          [ "$fail" = 0 ] || exit 1
+          echo "PASS"

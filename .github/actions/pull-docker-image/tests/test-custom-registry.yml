@@ -1,0 +1,61 @@
+name: Test custom docker registry used for login
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock aws and docker
+        run: |
+          MOCK="$RUNNER_TEMP/mockbin"
+          mkdir -p "$MOCK"
+          LOG="$RUNNER_TEMP/calls.log"
+          : > "$LOG"
+          cat > "$MOCK/aws" <<EOF
+          #!/bin/sh
+          echo "aws \$*" >> "$LOG"
+          echo "fake-ecr-password"
+          EOF
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/sh
+          case "\$1" in
+            login)
+              cat > /dev/null
+              echo "docker \$*" >> "$LOG"
+              exit 0 ;;
+            manifest)
+              echo "docker \$*" >> "$LOG"
+              echo '{"config":{"size":1048576},"layers":[{"size":1048576}]}'
+              exit 0 ;;
+            inspect)
+              echo "docker \$*" >> "$LOG"
+              exit 1 ;;
+            pull)
+              echo "docker \$*" >> "$LOG"
+              exit 0 ;;
+          esac
+          echo "docker \$*" >> "$LOG"
+          exit 0
+          EOF
+          chmod +x "$MOCK/aws" "$MOCK/docker"
+          echo "$MOCK" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image: 123456789012.dkr.ecr.us-east-1.amazonaws.com/custom/img:abc
+          docker-registry: 123456789012.dkr.ecr.us-east-1.amazonaws.com
+      - name: Assert custom registry used
+        run: |
+          LOG="$RUNNER_TEMP/calls.log"
+          cat "$LOG"
+          if ! grep -q "^docker login -u AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com$" "$LOG"; then
+            echo "FAIL: docker login not called with custom registry"; exit 1
+          fi
+          if grep -q "308535385114" "$LOG"; then
+            echo "FAIL: default registry should not be used"; exit 1
+          fi
+          if ! grep -q "^docker pull 123456789012.dkr.ecr.us-east-1.amazonaws.com/custom/img:abc$" "$LOG"; then
+            echo "FAIL: pull not called with image"; exit 1
+          fi
+          echo "PASS"

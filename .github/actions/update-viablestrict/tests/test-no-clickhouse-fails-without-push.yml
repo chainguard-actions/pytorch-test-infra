@@ -1,0 +1,60 @@
+name: Test action fails safely without reachable ClickHouse (no push)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          repository: octocat/Hello-World
+          stable-branch: viable/act-test-should-not-exist
+          requires: '["pull", "trunk"]'
+          secret-bot-token: ${{ github.token }}
+          clickhouse-url: http://127.0.0.1:1
+          clickhouse-username: nobody
+          clickhouse-password: nothing
+      - name: Assert action failed before pushing
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          SHA: ${{ steps.action.outputs.latest_viable_sha }}
+          PUSH_RESULT: ${{ steps.action.outputs.push_result }}
+          PUSH_TIME: ${{ steps.action.outputs.time }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "latest_viable_sha: '$SHA'"
+          echo "push_result: '$PUSH_RESULT'"
+          echo "time: '$PUSH_TIME'"
+          if [ "$OUTCOME" = "success" ]; then
+            echo "FAIL: action unexpectedly succeeded with unreachable ClickHouse"
+            exit 1
+          elif [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+          if [ -n "$PUSH_RESULT" ] || [ -n "$PUSH_TIME" ]; then
+            echo "FAIL: push step should not have run"
+            exit 1
+          fi
+          if [ -n "$SHA" ]; then
+            echo "FAIL: latest_viable_sha should be empty when lookup fails"
+            exit 1
+          fi
+          echo "PASS: action failed gracefully without pushing"
+      - name: Assert target repository was checked out into its subdirectory
+        run: |
+          ls -la "$GITHUB_WORKSPACE/octocat/Hello-World" || true
+          if [ ! -d "$GITHUB_WORKSPACE/octocat/Hello-World/.git" ]; then
+            echo "FAIL: expected octocat/Hello-World to be checked out under the workspace"
+            exit 1
+          fi
+          COUNT=$(git -C "$GITHUB_WORKSPACE/octocat/Hello-World" rev-list --count HEAD)
+          echo "commit count: $COUNT"
+          if [ "$COUNT" -lt 1 ]; then
+            echo "FAIL: checkout has no history"
+            exit 1
+          fi
+          echo "PASS"

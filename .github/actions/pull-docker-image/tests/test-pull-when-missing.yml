@@ -1,0 +1,68 @@
+name: Test pull when image not present locally
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock aws and docker
+        run: |
+          MOCK="$RUNNER_TEMP/mockbin"
+          mkdir -p "$MOCK"
+          LOG="$RUNNER_TEMP/calls.log"
+          : > "$LOG"
+          cat > "$MOCK/aws" <<EOF
+          #!/bin/sh
+          echo "aws \$*" >> "$LOG"
+          echo "fake-ecr-password"
+          EOF
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/sh
+          case "\$1" in
+            login)
+              pw=\$(cat)
+              echo "docker \$* pw=\$pw" >> "$LOG"
+              exit 0 ;;
+            manifest)
+              echo "docker \$*" >> "$LOG"
+              echo '{"config":{"size":1048576},"layers":[{"size":1048576},{"size":2097152}]}'
+              exit 0 ;;
+            inspect)
+              echo "docker \$*" >> "$LOG"
+              exit 1 ;;
+            pull)
+              echo "docker \$*" >> "$LOG"
+              exit 0 ;;
+          esac
+          echo "docker \$*" >> "$LOG"
+          exit 0
+          EOF
+          chmod +x "$MOCK/aws" "$MOCK/docker"
+          echo "$MOCK" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image: 308535385114.dkr.ecr.us-east-1.amazonaws.com/pytorch/test:latest
+      - name: Assert login and pull happened
+        run: |
+          LOG="$RUNNER_TEMP/calls.log"
+          cat "$LOG"
+          if ! grep -q "^aws ecr get-login-password --region us-east-1" "$LOG"; then
+            echo "FAIL: aws ecr get-login-password not called"; exit 1
+          fi
+          if ! grep -q "^docker login -u AWS --password-stdin 308535385114.dkr.ecr.us-east-1.amazonaws.com pw=fake-ecr-password" "$LOG"; then
+            echo "FAIL: docker login not called with default registry/password"; exit 1
+          fi
+          if ! grep -q "^docker manifest inspect 308535385114.dkr.ecr.us-east-1.amazonaws.com/pytorch/test:latest" "$LOG"; then
+            echo "FAIL: manifest inspect not called"; exit 1
+          fi
+          if ! grep -q "^docker inspect --type=image 308535385114.dkr.ecr.us-east-1.amazonaws.com/pytorch/test:latest" "$LOG"; then
+            echo "FAIL: local inspect not called"; exit 1
+          fi
+          COUNT=$(grep -c "^docker pull 308535385114.dkr.ecr.us-east-1.amazonaws.com/pytorch/test:latest" "$LOG" || true)
+          echo "pull count: $COUNT"
+          if [ "$COUNT" != "1" ]; then
+            echo "FAIL: expected exactly 1 pull"; exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,42 @@
+name: Test default alpine image is used
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker that records its arguments
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/docker" <<'EOF'
+          #!/bin/bash
+          : > "$RUNNER_TEMP/docker-args.log"
+          for a in "$@"; do printf '%s\n' "$a" >> "$RUNNER_TEMP/docker-args.log"; done
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ github.workspace }}
+      - name: Assert default image and directory
+        env:
+          TARGET: ${{ github.workspace }}
+        run: |
+          LOG="$RUNNER_TEMP/docker-args.log"
+          cat "$LOG"
+          if ! grep -qxF "308535385114.dkr.ecr.us-east-1.amazonaws.com/tool/alpine" "$LOG"; then
+            echo "FAIL: default image not passed"
+            exit 1
+          fi
+          if ! grep -qxF "${TARGET}:/v" "$LOG"; then
+            echo "FAIL: volume mount not passed"
+            exit 1
+          fi
+          if ! grep -qxF "$(id -u):$(id -g)" "$LOG"; then
+            echo "FAIL: uid:gid not passed"
+            exit 1
+          fi
+          echo "PASS"

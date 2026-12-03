@@ -1,0 +1,29 @@
+name: Test requirements file is installed
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create stub tools/torchci package with a requirement
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/tools/torchci/torchci_stub"
+          cd "$GITHUB_WORKSPACE/tools/torchci"
+          printf 'six==1.16.0\n' > requirements.txt
+          cat > setup.py <<'EOF'
+          from setuptools import setup
+          setup(name="torchci-stub", version="0.0.1", packages=["torchci_stub"])
+          EOF
+          printf '' > torchci_stub/__init__.py
+      - id: action
+        uses: .
+      - name: Assert requirement installed
+        run: |
+          v="$(python -c 'import six; print(six.__version__)')"
+          echo "six version: $v"
+          if [ "$v" != "1.16.0" ]; then
+            echo "FAIL: expected six 1.16.0 from requirements.txt"
+            exit 1
+          fi
+          echo "PASS"

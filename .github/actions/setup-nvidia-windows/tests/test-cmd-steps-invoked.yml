@@ -1,0 +1,67 @@
+name: Test action invokes driver update script and nvidia-smi
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake cmd shell (Windows cmd is unavailable on the Linux act runner)
+        run: |
+          mkdir -p /tmp/fakebin
+          : > /tmp/fake-cmd.log
+          cat > /tmp/fakebin/cmd <<'EOF'
+          #!/bin/sh
+          # Fake Windows cmd: record invocation and the script contents it was asked to run.
+          echo "ARGS: $*" >> /tmp/fake-cmd.log
+          for arg in "$@"; do
+            p="$arg"
+            p="${p#CALL }"
+            p="${p#\"}"
+            p="${p%\"}"
+            p="${p%\"}"
+            if [ -f "$p" ]; then
+              echo "--- SCRIPT $p ---" >> /tmp/fake-cmd.log
+              cat "$p" >> /tmp/fake-cmd.log
+              echo "" >> /tmp/fake-cmd.log
+            fi
+          done
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/cmd
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert both cmd steps ran with expected commands
+        run: |
+          echo "=== fake cmd log ==="
+          cat /tmp/fake-cmd.log
+          if ! grep -q "driver_update.bat" /tmp/fake-cmd.log; then
+            echo "FAIL: driver_update.bat was not invoked"
+            exit 1
+          fi
+          if ! grep -q "nvidia-smi" /tmp/fake-cmd.log; then
+            echo "FAIL: nvidia-smi was not invoked"
+            exit 1
+          fi
+          if ! grep -q 'scripts\\driver_update.bat' /tmp/fake-cmd.log; then
+            echo "FAIL: driver script path not built relative to action path"
+            exit 1
+          fi
+          CALLS=$(grep -c '^ARGS:' /tmp/fake-cmd.log)
+          echo "cmd invocations: $CALLS"
+          if [ "$CALLS" -lt 2 ]; then
+            echo "FAIL: expected at least 2 cmd invocations"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert outcome success
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL"
+            exit 1
+          fi
+          echo "PASS"

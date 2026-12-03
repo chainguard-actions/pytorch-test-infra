@@ -1,0 +1,47 @@
+name: Test invalid triage-verdict is dropped, callback still sent
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:8765/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: mock-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock OIDC + relay server
+        run: |
+          rm -rf /tmp/relay && mkdir -p /tmp/relay
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 8765 /tmp/relay > /tmp/relay-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8765/health >/dev/null; then echo "mock up"; exit 0; fi
+            sleep 1
+          done
+          cat /tmp/relay-server.log
+          echo "FAIL: mock server did not start"
+          exit 1
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: cancelled
+          event-type: periodic
+          delivery-id: 0123456789abcdef0123456789abcdef01234567
+          callback-url: http://127.0.0.1:8765/callback
+          triage-verdict: 'not json at all'
+      - name: Assert callback sent without triage_verdict
+        run: |
+          cat /tmp/relay/requests.jsonl || { echo "FAIL: no request recorded"; exit 1; }
+          python3 - <<'EOF'
+          import json, sys
+          lines = open("/tmp/relay/requests.jsonl").read().splitlines()
+          def fail(msg):
+              print("FAIL:", msg); sys.exit(1)
+          if len(lines) != 1: fail(f"expected 1 request, got {len(lines)}")
+          b = json.loads(lines[0])["body"]
+          if b["event_type"] != "periodic": fail("event_type")
+          w = b["workflow"]
+          if w["conclusion"] != "cancelled": fail("conclusion")
+          if "triage_verdict" in w: fail("invalid triage_verdict should have been dropped")
+          print("PASS")
+          EOF

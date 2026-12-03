@@ -1,0 +1,29 @@
+name: Test is_windows enabled disables strict mode
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      BUILD_ENV_FILE: /tmp/build_env_win.sh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare env file and script (CONDA_RUN intentionally unset)
+        run: |
+          echo 'export WIN_VAR=win-ok' > "$BUILD_ENV_FILE"
+          cat > /tmp/win-script.sh <<'EOF'
+          echo "${WIN_VAR}" > /tmp/win-marker.txt
+          EOF
+      - id: action
+        uses: .
+        with:
+          script: /tmp/win-script.sh
+          is_windows: enabled
+      - name: Assert script ran
+        run: |
+          echo "content: $(cat /tmp/win-marker.txt 2>/dev/null)"
+          if [ "$(cat /tmp/win-marker.txt 2>/dev/null)" != "win-ok" ]; then
+            echo "FAIL: script did not run correctly"
+            exit 1
+          fi
+          echo "PASS"

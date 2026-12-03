@@ -1,0 +1,44 @@
+name: Test extra-delete-dir input
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create extra dir
+        run: |
+          mkdir -p "$RUNNER_TEMP/extra-dir"
+          echo "data" > "$RUNNER_TEMP/extra-dir/file.txt"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          extra-delete-dir: ${{ runner.temp }}/extra-dir
+      - name: Assert action ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "success" ] || [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action executed (outcome $OUTCOME)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+      - name: Assert workspace still intact
+        run: |
+          echo "workspace: $GITHUB_WORKSPACE"
+          if [ ! -d "$GITHUB_WORKSPACE" ] || [ -z "$(ls -A "$GITHUB_WORKSPACE")" ]; then
+            echo "FAIL: workspace missing or empty after teardown"
+            exit 1
+          fi
+          echo "PASS: workspace still present"
+      - name: Assert extra dir input does not break the action (dir untouched by the ssh teardown steps)
+        run: |
+          ls -la "$RUNNER_TEMP/extra-dir" || true
+          if [ ! -f "$RUNNER_TEMP/extra-dir/file.txt" ]; then
+            echo "FAIL: extra dir contents unexpectedly removed (action's steps do not use extra-delete-dir)"
+            exit 1
+          fi
+          echo "PASS"

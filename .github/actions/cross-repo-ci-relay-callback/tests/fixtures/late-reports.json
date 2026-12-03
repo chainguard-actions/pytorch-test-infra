@@ -1,0 +1,4 @@
+[
+  {"delivery_id": "file-d1", "workflow_name": "nightly", "job_name": "build-xpu",
+   "triage_verdict": {"schema_version": 1, "category": "infra", "confidence": "medium", "summary": "runner lost"}}
+]

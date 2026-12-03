@@ -1,0 +1,34 @@
+name: Test activate-with-label (label not applied)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Seed an existing authorized key
+        run: |
+          mkdir -p ~/.ssh
+          echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPreExistingKeyForTest seed@test" > ~/.ssh/authorized_keys
+      - id: action
+        uses: .
+        with:
+          github-secret: ${{ secrets.GITHUB_TOKEN }}
+          activate-with-label: 'true'
+          label: 'with-ssh-test-label'
+          remove-existing-keys: 'true'
+      - name: Assert action succeeded without touching keys
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          cat ~/.ssh/authorized_keys || true
+          if ! grep -q "PreExistingKeyForTest" ~/.ssh/authorized_keys; then
+            echo "FAIL: label not applied (no PR), keys should not have been modified"
+            exit 1
+          fi
+          echo "PASS"

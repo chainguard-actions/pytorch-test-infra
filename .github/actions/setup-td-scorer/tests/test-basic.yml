@@ -1,0 +1,53 @@
+name: Test basic usage
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure a tools/torchci package exists (stub only if absent)
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/tools/torchci"
+          cd "$GITHUB_WORKSPACE/tools/torchci"
+          # Keep the requirements lightweight for the test
+          printf '# no external requirements\n' > requirements.txt
+          if [ ! -f pyproject.toml ] && [ ! -f setup.py ]; then
+            echo "No torchci package found; creating a stub"
+            mkdir -p torchci_stub
+            cat > setup.py <<'EOF'
+          from setuptools import setup
+          setup(name="torchci-stub", version="0.0.1", packages=["torchci_stub"])
+          EOF
+            printf 'VALUE = "stub-ok"\n' > torchci_stub/__init__.py
+          else
+            echo "Using the real tools/torchci package from the repository"
+          fi
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          v="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $v"
+          if [ "$v" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert tools/torchci installed in editable mode
+        run: |
+          cd /tmp
+          python -m pip list --editable --format=json > /tmp/editable.json
+          cat /tmp/editable.json
+          EXPECTED="$GITHUB_WORKSPACE/tools/torchci" python - <<'EOF'
+          import json, os, sys
+          expected = os.path.realpath(os.environ["EXPECTED"])
+          pkgs = json.load(open("/tmp/editable.json"))
+          for p in pkgs:
+              loc = p.get("editable_project_location")
+              if loc and os.path.realpath(loc) == expected:
+                  print("PASS: %s installed editable from %s" % (p["name"], loc))
+                  sys.exit(0)
+          print("FAIL: no editable package installed from %s" % expected)
+          sys.exit(1)
+          EOF

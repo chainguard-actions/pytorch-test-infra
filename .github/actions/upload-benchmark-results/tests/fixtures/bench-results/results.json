@@ -1,0 +1,18 @@
+[
+  {
+    "benchmark": {
+      "name": "test-benchmark",
+      "mode": "inference",
+      "extra_info": {}
+    },
+    "model": {
+      "name": "test-model",
+      "type": "test"
+    },
+    "metric": {
+      "name": "latency",
+      "benchmark_values": [1.0, 2.0],
+      "target_value": 0
+    }
+  }
+]

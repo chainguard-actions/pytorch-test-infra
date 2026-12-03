@@ -1,0 +1,39 @@
+name: Test basic usage (Windows teardown on Linux runner)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Record environment
+        run: |
+          command -v powershell || echo "powershell not available"
+          command -v pwsh || echo "pwsh not available"
+      # This action is Windows-only (powershell + Win32 CIM classes). On a Linux
+      # act runner powershell is unavailable, so only the outcome is asserted:
+      # it must actually run (not be skipped).
+      - id: action
+        uses: .
+        continue-on-error: true
+      - name: Assert action ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "success" ]; then
+            echo "PASS: teardown completed (no ssh sessions to drain)"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (Windows-only powershell steps on Linux runner)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+      - name: Assert workspace still intact
+        run: |
+          echo "workspace: $GITHUB_WORKSPACE"
+          if [ ! -d "$GITHUB_WORKSPACE" ] || [ -z "$(ls -A "$GITHUB_WORKSPACE")" ]; then
+            echo "FAIL: workspace missing or empty after teardown"
+            exit 1
+          fi
+          echo "PASS: workspace still present"

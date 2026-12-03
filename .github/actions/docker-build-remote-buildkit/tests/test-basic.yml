@@ -1,0 +1,67 @@
+name: Test basic build with comma-separated tags
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cp tests/fixtures/fake-docker.sh "$RUNNER_TEMP/fakebin/docker"
+          chmod +x "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          echo "FAKE_DOCKER_LOG=$RUNNER_TEMP/docker-args" >> "$GITHUB_ENV"
+          echo "FAKE_DOCKER_MODE=ok" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/example/img:abc123, ghcr.io/example/img:latest
+          connect-delay: '0'
+      - name: Assert image output
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/example/img:abc123" ]; then
+            echo "FAIL: expected first tag"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert buildx args
+        run: |
+          cat "$FAKE_DOCKER_LOG"
+          ARGS=" $(tr '\n' ' ' < "$FAKE_DOCKER_LOG")"
+          echo "args:$ARGS"
+          for want in " buildx build " " --tag ghcr.io/example/img:abc123 " " --tag ghcr.io/example/img:latest " " --push " " --platform linux/"; do
+            case "$ARGS" in
+              *"$want"*) echo "ok: '$want'" ;;
+              *) echo "FAIL: missing '$want'"; exit 1 ;;
+            esac
+          done
+          for bad in " --file " " --target " " --build-arg " " --label " " --cache-from " " --cache-to "; do
+            case "$ARGS" in
+              *"$bad"*) echo "FAIL: unexpected '$bad'"; exit 1 ;;
+            esac
+          done
+          LAST="$(tail -n1 "$FAKE_DOCKER_LOG")"
+          if [ "$LAST" != "." ]; then
+            echo "FAIL: expected context '.' as last arg, got '$LAST'"
+            exit 1
+          fi
+          COUNT="$(cat "$FAKE_DOCKER_LOG.count")"
+          if [ "$COUNT" != "1" ]; then
+            echo "FAIL: expected 1 build invocation, got $COUNT"
+            exit 1
+          fi
+          if ! grep -qx 'remote' "$FAKE_DOCKER_LOG.create"; then
+            echo "FAIL: remote builder not registered"
+            cat "$FAKE_DOCKER_LOG.create"
+            exit 1
+          fi
+          if ! grep -q 'tcp://buildkitd-' "$FAKE_DOCKER_LOG.create"; then
+            echo "FAIL: builder address missing"
+            exit 1
+          fi
+          echo "PASS"

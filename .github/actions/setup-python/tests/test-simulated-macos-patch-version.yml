@@ -1,0 +1,63 @@
+name: Test patch version is truncated to major.minor (simulated macOS)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up fake darwin platform, fake brew and fake python
+        run: |
+          set -e
+          rm -rf /tmp/fakebin /tmp/fake-brew-prefix /tmp/fake-brew.log /tmp/fake-python.log
+          mkdir -p /tmp/fakebin /tmp/fake-brew-prefix/bin
+          cat > /tmp/fake-darwin.js <<'JSEOF'
+          Object.defineProperty(process, 'platform', { value: 'darwin' });
+          JSEOF
+          cat > /tmp/fakebin/brew <<'BREWEOF'
+          #!/bin/sh
+          echo "brew $*" >> /tmp/fake-brew.log
+          if [ "$1" = "--prefix" ]; then
+            echo /tmp/fake-brew-prefix
+          fi
+          exit 0
+          BREWEOF
+          chmod +x /tmp/fakebin/brew
+          cat > /tmp/fake-python <<'PYEOF'
+          #!/bin/sh
+          echo "$(basename "$0") $*" >> /tmp/fake-python.log
+          if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+            mkdir -p "$3/bin"
+            printf '#!/bin/sh\necho "venv-python $*" >> /tmp/fake-python.log\n' > "$3/bin/python"
+            chmod +x "$3/bin/python"
+          fi
+          exit 0
+          PYEOF
+          chmod +x /tmp/fake-python
+          for v in 3.9 3.10 3.11 3.12 3.13; do
+            cp /tmp/fake-python "/tmp/fake-brew-prefix/bin/python$v"
+          done
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        env:
+          NODE_OPTIONS: --require /tmp/fake-darwin.js
+        with:
+          python-version: "3.11.4"
+      - name: Assert version truncated to 3.11
+        run: |
+          echo "--- brew log ---"; cat /tmp/fake-brew.log
+          echo "--- python log ---"; cat /tmp/fake-python.log
+          echo "VENV_PATH: $VENV_PATH"
+          grep -qx "brew install python@3.11" /tmp/fake-brew.log || { echo "FAIL: expected brew install python@3.11"; exit 1; }
+          if grep -q "python@3.11.4" /tmp/fake-brew.log; then
+            echo "FAIL: full patch version should not be passed to brew"
+            exit 1
+          fi
+          case "$VENV_PATH" in
+            */venv-3.11-*) ;;
+            *) echo "FAIL: unexpected VENV_PATH '$VENV_PATH'"; exit 1 ;;
+          esac
+          grep -q "^python3.11 -m venv " /tmp/fake-python.log || { echo "FAIL: venv not created via python3.11"; exit 1; }
+          [ -d "$VENV_PATH/bin" ] || { echo "FAIL: venv dir missing"; exit 1; }
+          echo "PASS"

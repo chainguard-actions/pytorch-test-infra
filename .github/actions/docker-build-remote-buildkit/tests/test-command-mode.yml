@@ -1,0 +1,52 @@
+name: Test command mode
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cp tests/fixtures/fake-docker.sh "$RUNNER_TEMP/fakebin/docker"
+          chmod +x "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          echo "FAKE_DOCKER_LOG=$RUNNER_TEMP/docker-args" >> "$GITHUB_ENV"
+          echo "FAKE_DOCKER_MODE=ok" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          command: echo "command-ran" > "$RUNNER_TEMP/cmd-marker" && docker buildx build --tag cmd/image:1 --push .
+          tags: ignored/tag:1
+          target: ignored-target
+          connect-delay: '0'
+      - name: Assert command ran and buildx inputs were ignored
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+        run: |
+          echo "image: '$IMAGE'"
+          if [ -n "$IMAGE" ]; then
+            echo "FAIL: image output must be empty in command mode"
+            exit 1
+          fi
+          if [ "$(cat "$RUNNER_TEMP/cmd-marker" 2>/dev/null)" != "command-ran" ]; then
+            echo "FAIL: command did not run"
+            exit 1
+          fi
+          cat "$FAKE_DOCKER_LOG"
+          ARGS=" $(tr '\n' ' ' < "$FAKE_DOCKER_LOG")"
+          case "$ARGS" in
+            *" --tag cmd/image:1 --push . "*) echo "ok: command args" ;;
+            *) echo "FAIL: unexpected args '$ARGS'"; exit 1 ;;
+          esac
+          for bad in "ignored/tag:1" "ignored-target" "--platform"; do
+            case "$ARGS" in
+              *"$bad"*) echo "FAIL: '$bad' should not be passed in command mode"; exit 1 ;;
+            esac
+          done
+          if [ ! -f "$FAKE_DOCKER_LOG.create" ]; then
+            echo "FAIL: remote builder not registered"
+            exit 1
+          fi
+          echo "PASS"

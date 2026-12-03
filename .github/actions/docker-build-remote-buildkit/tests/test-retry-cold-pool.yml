@@ -1,0 +1,38 @@
+name: Test retry of connection-phase failure
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cp tests/fixtures/fake-docker.sh "$RUNNER_TEMP/fakebin/docker"
+          chmod +x "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          echo "FAKE_DOCKER_LOG=$RUNNER_TEMP/docker-args" >> "$GITHUB_ENV"
+          echo "FAKE_DOCKER_MODE=cold-once" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/example/retry:1
+          connect-attempts: '3'
+          connect-delay: '0'
+      - name: Assert build retried and succeeded
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+        run: |
+          echo "image: $IMAGE"
+          if [ "$IMAGE" != "ghcr.io/example/retry:1" ]; then
+            echo "FAIL: unexpected image output"
+            exit 1
+          fi
+          COUNT="$(cat "$FAKE_DOCKER_LOG.count")"
+          echo "build invocations: $COUNT"
+          if [ "$COUNT" != "2" ]; then
+            echo "FAIL: expected 2 build invocations (1 retry), got $COUNT"
+            exit 1
+          fi
+          echo "PASS"

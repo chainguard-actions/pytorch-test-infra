@@ -1,0 +1,44 @@
+name: Test S3 upload failure is best-effort
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install failing fake aws CLI and metrics file
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/aws" <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/fake-aws-args.txt
+          echo "upload failed: Access Denied" >&2
+          exit 1
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f /tmp/fake-aws-args.txt /tmp/claude_usage.json
+          echo '[{"type": "result", "duration_ms": "42", "num_turns": 3, "modelUsage": "bogus"}]' > "$RUNNER_TEMP/metrics.json"
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/metrics.json
+      - name: Assert step succeeded despite upload failure
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: step did not succeed"; exit 1; fi
+          if [ ! -f /tmp/fake-aws-args.txt ]; then echo "FAIL: aws was not invoked"; exit 1; fi
+          cat /tmp/fake-aws-args.txt
+          case "$(cat /tmp/fake-aws-args.txt)" in
+            "s3 cp /tmp/claude_usage.json s3://ossci-raw-job-status/claude_code_usage/"*) ;;
+            *) echo "FAIL: default bucket/prefix not used"; exit 1 ;;
+          esac
+          P=/tmp/claude_usage.json
+          cat "$P"
+          [ "$(jq -r .duration_ms "$P")" = "42" ] || { echo "FAIL: duration_ms"; exit 1; }
+          [ "$(jq -r .num_turns "$P")" = "3" ] || { echo "FAIL: num_turns"; exit 1; }
+          [ "$(jq -r .input_tokens "$P")" = "0" ] || { echo "FAIL: input_tokens default"; exit 1; }
+          [ "$(jq -r .model "$P")" = "" ] || { echo "FAIL: model should be empty"; exit 1; }
+          echo "PASS"

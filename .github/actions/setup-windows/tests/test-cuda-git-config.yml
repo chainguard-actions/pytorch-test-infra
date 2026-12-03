@@ -1,0 +1,56 @@
+name: Test setup-windows with cuda version sets git global config
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Shim Windows-only tools (powershell, cygpath) and EC2 metadata curl
+        run: |
+          set -eu
+          SHIM="$RUNNER_TEMP/win-shims"
+          mkdir -p "$SHIM"
+          REAL_CURL="$(command -v curl || true)"
+          cat > "$SHIM/powershell" <<EOF
+          #!/bin/sh
+          echo "powershell \$*" >> "$RUNNER_TEMP/powershell.log"
+          exit 0
+          EOF
+          cp "$SHIM/powershell" "$SHIM/pwsh"
+          cat > "$SHIM/cygpath" <<'EOF'
+          #!/bin/sh
+          for a in "$@"; do last="$a"; done
+          echo "$last"
+          EOF
+          cat > "$SHIM/curl" <<EOF
+          #!/bin/sh
+          case "\$*" in
+            *169.254.169.254*) exit 22 ;;
+          esac
+          if [ -n "$REAL_CURL" ]; then exec "$REAL_CURL" "\$@"; fi
+          exit 1
+          EOF
+          chmod +x "$SHIM"/*
+          echo "$SHIM" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: "12.4"
+      - name: Assert git global config set
+        run: |
+          LP="$(git config --global core.longpaths || true)"
+          SL="$(git config --global core.symlinks || true)"
+          FS="$(git config --global core.fsmonitor || true)"
+          echo "longpaths=$LP symlinks=$SL fsmonitor=$FS"
+          [ "$LP" = "true" ] || { echo "FAIL: core.longpaths"; exit 1; }
+          [ "$SL" = "true" ] || { echo "FAIL: core.symlinks"; exit 1; }
+          [ "$FS" = "false" ] || { echo "FAIL: core.fsmonitor"; exit 1; }
+          echo "PASS"
+      - name: Assert env vars exported
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          [ -n "$RUNNER_ARTIFACT_DIR" ] && [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL: artifact dir"; exit 1; }
+          [ -n "$RUNNER_TEST_RESULTS_DIR" ] && [ -d "$RUNNER_TEST_RESULTS_DIR" ] || { echo "FAIL: test-results dir"; exit 1; }
+          echo "PASS"

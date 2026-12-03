@@ -1,0 +1,38 @@
+name: Test basic chown with custom image
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker that records its arguments
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin" "$RUNNER_TEMP/target"
+          cat > "$RUNNER_TEMP/fakebin/docker" <<'EOF'
+          #!/bin/bash
+          : > "$RUNNER_TEMP/docker-args.log"
+          for a in "$@"; do printf '%s\n' "$a" >> "$RUNNER_TEMP/docker-args.log"; done
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ runner.temp }}/target
+          ALPINE_IMAGE: alpine:3.19
+      - name: Assert docker invoked correctly
+        env:
+          TARGET: ${{ runner.temp }}/target
+        run: |
+          LOG="$RUNNER_TEMP/docker-args.log"
+          cat "$LOG"
+          EXPECTED="$(printf '%s\n' run --rm -v "${TARGET}:/v" -w /v alpine:3.19 chown -R "$(id -u):$(id -g)" .)"
+          ACTUAL="$(cat "$LOG")"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL: expected args:"
+            echo "$EXPECTED"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,42 @@
+name: Test directory path containing spaces
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker that records its arguments
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin" "$RUNNER_TEMP/my dir"
+          cat > "$RUNNER_TEMP/fakebin/docker" <<'EOF'
+          #!/bin/bash
+          : > "$RUNNER_TEMP/docker-args.log"
+          for a in "$@"; do printf '%s\n' "$a" >> "$RUNNER_TEMP/docker-args.log"; done
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ runner.temp }}/my dir
+          ALPINE_IMAGE: alpine
+      - name: Assert path with spaces passed as single argument
+        env:
+          TARGET: ${{ runner.temp }}/my dir
+        run: |
+          LOG="$RUNNER_TEMP/docker-args.log"
+          cat "$LOG"
+          COUNT="$(wc -l < "$LOG" | tr -d ' ')"
+          echo "arg count: $COUNT"
+          # run --rm -v <dir>:/v -w /v <image> chown -R <uid:gid> . => 11 args
+          if [ "$COUNT" != "11" ]; then
+            echo "FAIL: expected 11 args (path must not be word-split)"
+            exit 1
+          fi
+          if ! grep -qxF "${TARGET}:/v" "$LOG"; then
+            echo "FAIL: volume mount with spaces not passed intact"
+            exit 1
+          fi
+          echo "PASS"
