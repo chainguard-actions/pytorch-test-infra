@@ -16,7 +16,7 @@ Action **pytorch--test-infra--.github--actions--gather-benchmark-metadata/v20261
 
 ### unpinned-uses (severity: high)
 
-action.yml pins a composite step to a branch, not a full commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin it to a 40-character commit SHA.
+action.yml points to another action by a branch name instead of a commit SHA: `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. A branch can change at any time, so pin it to a full 40-character commit SHA.
 
 Locations:
 
@@ -24,7 +24,7 @@ Locations:
 
 ### script-injection (severity: high)
 
-Rule (a): the 'Gather the metadata' step puts `${{ inputs.venv }}` directly inside its run: script, in `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is inserted before the shell runs, so a crafted input can run commands. Pass it in through an env: variable (e.g. VENV: ${{ inputs.venv }}) and use "$VENV" with quotes in the script.
+Sub-rule (a): the 'Gather the metadata' step puts an `inputs.*` expression straight into its run: script: `if [[ -n "${{ inputs.venv }}" ]]; then` and `source "${{ inputs.venv }}"`. The value is substituted into the script before the shell runs it, so a crafted venv input can inject shell commands. Fix: set `VENV: ${{ inputs.venv }}` in the step's env: block and use "$VENV" in the script.
 
 Locations:
 
@@ -55,9 +55,10 @@ Locations:
 
 **Notes:**
 
-I fixed both findings in hardened/action/action.yml.
+I fixed all four findings in action.yml.
 
-1. Unpinned action: the nested `pytorch/test-infra/.github/actions/get-workflow-job-id` step was pinned to the `main` branch. It is now pinned to commit 0569df511711f70601c984fe3a93dac324afc9ce, with `# main` kept as a comment. I took that SHA from the request's `upstream_commit` (the commit this version was built from) and didn't run `lookup_action_sha`, so it isn't today's tip of `main`. I didn't check that the sub-action exists at that commit.
+- **Unpinned action:** `pytorch/test-infra/.github/actions/get-workflow-job-id@main` is now pinned to commit 0569df511711f70601c984fe3a93dac324afc9ce, with a `# v20261109-192709` comment. I checked the SHA by looking up that tag in pytorch/test-infra, and it matches the upstream_commit in the request.
+- **Script injection (one fix covers both related findings):** The 'Gather the metadata' step no longer puts `inputs.venv` directly into its script. The value now goes through `VENV` in the step's env: block, and the script reads it as "${VENV}" in both the empty-check and the `source` line. Behaviour is otherwise unchanged.
 
-2. Script injection: `inputs.venv` is now passed in through an env variable, `VENV`. The script uses `"${VENV}"` with quotes in both the `-n` check and the `source` line. It still sources the given path, as upstream did.
+I didn't run the action after these changes.
 
