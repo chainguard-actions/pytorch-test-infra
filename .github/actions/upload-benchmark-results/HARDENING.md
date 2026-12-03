@@ -10,13 +10,13 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261125-022556** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
+Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261125-022556** was hardened automatically. 3 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-Composite action steps reference actions by mutable branch instead of a full 40-char commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 115).
+action.yml has composite steps that reference actions by branch instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-uv@main` (line 31) and `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main` (line 115).
 
 Locations:
 
@@ -25,7 +25,15 @@ Locations:
 
 ### github-env-injection (severity: high)
 
-Step 'Install dependencies' writes a value derived from the inherited process env var RUNNER_TEMP to $GITHUB_ENV without first sanitizing it: 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. The script reads RUNNER_TEMP but never sets it. In a composite action, the calling workflow controls the environment, so the check treats this value as untrusted. Fix: run it through printf '%s' ... | tr -d '\n\r' before the write, and quote "$GITHUB_ENV".
+The 'Get device type' step runs `echo "DEVICE_TYPE=$DEVICE_TYPE" >> $GITHUB_ENV` and does not sanitize the value with `printf '%s' ... | tr -d '\n\r'` first. DEVICE_TYPE is not always set inside this script. If the inherited DEVICE_NAME (which the calling workflow can set) matches none of the branches, the script writes a DEVICE_TYPE inherited from the workflow straight to GITHUB_ENV. Even when the script does set it, the value comes from command output (nvidia-smi, rocminfo, lscpu, jq), and newlines are never stripped.
+
+Locations:
+
+- `action.yml:98`
+
+### github-env-injection (severity: high)
+
+The 'Install dependencies' step runs `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. It writes the inherited process env var RUNNER_TEMP, which this run block does not set, to GITHUB_ENV without first sanitizing it with `printf '%s' ... | tr -d '\n\r'`.
 
 Locations:
 
@@ -39,10 +47,9 @@ Locations:
 
 **Notes:**
 
-I fixed both findings in action.yml.
-
-- **unpinned-uses:** The two `uses:` lines (setup-uv and get-workflow-job-id, both from the same pytorch/test-infra repo) were on `@main`. I pinned them to 13fc79c71b9a7c86a46d898782991a6418778f0b, the upstream commit this mirror version was built from, and left a `# main` comment. I did not resolve `main` with lookup_action_sha: this commit keeps the sub-actions at the same revision as this action, which is likely newer than this release. I did not check that both sub-action paths exist at this commit.
-- **github-env-injection:** The `VIRTUAL_ENV` value is now passed through `printf '%s' | tr -d '\n\r'` before it is written, and `"$GITHUB_ENV"` is quoted.
-
-Two extra changes to code the findings didn't flag: the `DEVICE_TYPE` write to `$GITHUB_ENV` gets the same newline stripping (the value comes from command output), and the `DEVICE_NAME` write now quotes `"$GITHUB_ENV"`. Otherwise the action behaves as before, including how `set -u` treats unset variables.
+Fixed in action.yml:
+- Pinned the two pytorch/test-infra sub-actions (setup-uv and get-workflow-job-id) to the upstream commit 13fc79c71b9a7c86a46d898782991a6418778f0b, with a '# main' comment. I checked that this commit exists. It is the commit this mirror version was built from, so it does not track whatever main points to now.
+- The VIRTUAL_ENV and DEVICE_TYPE values now go through printf '%s' | tr -d '\n\r' before they are written to GITHUB_ENV, and $GITHUB_ENV is now quoted.
+- Under set -u, a DEVICE_TYPE that is not set still stops the step, the same as upstream.
+- I did not change the DEVICE_NAME write in the 'Get device name' step. The script always sets that value itself to a fixed string, and it was not part of the findings.
 
