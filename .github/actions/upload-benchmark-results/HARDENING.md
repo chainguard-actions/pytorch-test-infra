@@ -16,16 +16,16 @@ Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v202611
 
 ### unpinned-uses (severity: high)
 
-Composite steps in action.yml use mutable branch refs where a commit SHA is required: line 31 `uses: pytorch/test-infra/.github/actions/setup-uv@main` and line 124 `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin both to a full 40-character commit SHA.
+Two composite steps in action.yml point at a branch instead of a full commit SHA: line 31 'uses: pytorch/test-infra/.github/actions/setup-uv@main' and line 115 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main'. Pin both to a 40-character commit SHA.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:124`
+- `action.yml:115`
 
 ### github-env-injection (severity: high)
 
-The 'Install dependencies' step writes `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. RUNNER_TEMP is a process env var that this run: script reads but does not set, and a composite action inherits its env from the calling workflow. The value goes into $GITHUB_ENV without the required `printf '%s' ... | tr -d '\n\r'` step. Fix: compute `safe=$(printf '%s' "${RUNNER_TEMP}/benchmark-upload-venv" | tr -d '\n\r')`, then write `echo "VIRTUAL_ENV=$safe" >> "$GITHUB_ENV"`.
+The 'Install dependencies' step writes a value built from the inherited process env var RUNNER_TEMP to $GITHUB_ENV without cleaning it first: 'echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV'. The script reads RUNNER_TEMP but never sets it. Under this check's rules, an inherited variable written to $GITHUB_ENV without the printf '%s' ... | tr -d '\n\r' step fails. Strip newlines from the value first and quote "$GITHUB_ENV".
 
 Locations:
 
@@ -39,5 +39,5 @@ Locations:
 
 **Notes:**
 
-Pinned pytorch/test-infra setup-uv and get-workflow-job-id to the upstream commit d50cbade0e174f113111122f50b7a814b9b4c61d (confirmed via lookup), the same test-infra commit this action came from, with a '# main' comment. Sanitized the VIRTUAL_ENV write to $GITHUB_ENV using printf | tr -d '\n\r' and quoted "$GITHUB_ENV".
+Pinned setup-uv and get-workflow-job-id to upstream commit d50cbade0e174f113111122f50b7a814b9b4c61d (verified via lookup; the commit this version was built from, consistent with bundled scripts), with '# main' comment. VIRTUAL_ENV value is now sanitized with printf '%s' | tr -d '\n\r' before writing to quoted "$GITHUB_ENV".
 
