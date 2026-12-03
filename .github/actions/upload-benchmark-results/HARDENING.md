@@ -10,46 +10,34 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261125-022556** was hardened automatically. 3 finding(s) were identified and resolved across 1 iteration(s).
+Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261125-022556** was hardened automatically. 1 finding(s) were identified and resolved across 2 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-action.yml has composite steps that reference actions by branch instead of a full 40-character commit SHA: `uses: pytorch/test-infra/.github/actions/setup-uv@main` (line 31) and `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main` (line 115).
+action.yml has composite steps that reference actions by a mutable branch instead of a full 40-character commit SHA: line 31 `uses: pytorch/test-infra/.github/actions/setup-uv@main` and line 115 `uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main`. Pin each one to a commit SHA, with the branch or tag name in a trailing comment.
 
 Locations:
 
 - `action.yml:31`
 - `action.yml:115`
 
-### github-env-injection (severity: high)
-
-The 'Get device type' step runs `echo "DEVICE_TYPE=$DEVICE_TYPE" >> $GITHUB_ENV` and does not sanitize the value with `printf '%s' ... | tr -d '\n\r'` first. DEVICE_TYPE is not always set inside this script. If the inherited DEVICE_NAME (which the calling workflow can set) matches none of the branches, the script writes a DEVICE_TYPE inherited from the workflow straight to GITHUB_ENV. Even when the script does set it, the value comes from command output (nvidia-smi, rocminfo, lscpu, jq), and newlines are never stripped.
-
-Locations:
-
-- `action.yml:98`
-
-### github-env-injection (severity: high)
-
-The 'Install dependencies' step runs `echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV`. It writes the inherited process env var RUNNER_TEMP, which this run block does not set, to GITHUB_ENV without first sanitizing it with `printf '%s' ... | tr -d '\n\r'`.
-
-Locations:
-
-- `action.yml:41`
-
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses, github-env-injection
+**Fixes applied:** unpinned-uses
 
 **Notes:**
 
-Fixed in action.yml:
-- Pinned the two pytorch/test-infra sub-actions (setup-uv and get-workflow-job-id) to the upstream commit 13fc79c71b9a7c86a46d898782991a6418778f0b, with a '# main' comment. I checked that this commit exists. It is the commit this mirror version was built from, so it does not track whatever main points to now.
-- The VIRTUAL_ENV and DEVICE_TYPE values now go through printf '%s' | tr -d '\n\r' before they are written to GITHUB_ENV, and $GITHUB_ENV is now quoted.
-- Under set -u, a DEVICE_TYPE that is not set still stops the step, the same as upstream.
-- I did not change the DEVICE_NAME write in the 'Get device name' step. The script always sets that value itself to a fixed string, and it was not part of the findings.
+In action.yml, I pinned the two steps that pointed at the mutable `main` branch: `pytorch/test-infra/.github/actions/setup-uv` and `.../get-workflow-job-id`. Both now use commit 13fc79c71b9a7c86a46d898782991a6418778f0b with a trailing `# main` comment. I didn't look up the SHA. It is the upstream_commit from the request, which comes from the same pytorch/test-infra repo, so these two helper actions now run at the exact commit this release was built from. Today's tip of `main` would be a different commit. I didn't run the action to test the change.
+
+### Iteration 2
+
+**Fixes applied:** github-env-injection
+
+**Notes:**
+
+Fixed the 'Install dependencies' step in action.yml. The VIRTUAL_ENV value built from RUNNER_TEMP now goes through printf '%s' | tr -d '\n\r' before it is written to $GITHUB_ENV, and $GITHUB_ENV is now quoted. While there I made two extra changes the finding didn't ask for. The DEVICE_TYPE value comes from command output (nvidia-smi, lscpu and similar), so it gets the same newline stripping before it is written to $GITHUB_ENV. I also quoted $GITHUB_ENV on the DEVICE_NAME and DEVICE_TYPE writes. No other behaviour changed, and nothing has been run to test these edits.
 
