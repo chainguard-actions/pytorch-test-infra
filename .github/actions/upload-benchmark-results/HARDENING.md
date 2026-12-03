@@ -10,34 +10,34 @@
 
 **Harden Agent Version:** `2`
 
-Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261119-192116** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
+Action **pytorch--test-infra--.github--actions--upload-benchmark-results/v20261119-192116** was hardened automatically. 1 finding(s) were identified and resolved across 2 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-action.yml points composite steps at a branch name instead of a commit SHA. The two failing lines are: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 125). Pin each one to a full 40-character commit SHA.
+Two composite steps in action.yml point at a branch instead of a full 40-character commit SHA: 'uses: pytorch/test-infra/.github/actions/setup-uv@main' (line 31) and 'uses: pytorch/test-infra/.github/actions/get-workflow-job-id@main' (line 115). Whatever is pushed to that branch next will run in this action. Pin both to a commit SHA.
 
 Locations:
 
 - `action.yml:31`
-- `action.yml:125`
-
-### github-env-injection (severity: high)
-
-In the 'Install dependencies' step, line 41 writes the inherited process env var RUNNER_TEMP to $GITHUB_ENV: echo "VIRTUAL_ENV=${RUNNER_TEMP}/benchmark-upload-venv" >> $GITHUB_ENV. The script reads RUNNER_TEMP but never sets it, so check rule (e) treats it as workflow-controlled. Nothing strips newlines first. Strip them with safe=$(printf '%s' "$RUNNER_TEMP" | tr -d '\n\r') and write "VIRTUAL_ENV=${safe}/benchmark-upload-venv" to "$GITHUB_ENV" in double quotes.
-
-Locations:
-
-- `action.yml:41`
+- `action.yml:115`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses, github-env-injection
+**Fixes applied:** unpinned-uses
 
 **Notes:**
 
-Pinned setup-uv and get-workflow-job-id to pytorch/test-infra commit 7f4a746b35c7ac614b8dbfe3eb8a4e25fd23b3a4 (upstream_commit, the commit this mirror was built from, so the sub-actions match the action's own code), keeping a '# main' comment. In 'Install dependencies', newlines are now stripped from RUNNER_TEMP before writing VIRTUAL_ENV to $GITHUB_ENV, and $GITHUB_ENV is quoted. Nothing was run to test these changes.
+Pinned both sub-action references in action.yml (setup-uv and get-workflow-job-id) from @main to pytorch/test-infra commit 7f4a746b35c7ac614b8dbfe3eb8a4e25fd23b3a4 (upstream commit for v20261119-192116, verified via lookup_action_sha), with a '# v20261119-192116' comment.
+
+### Iteration 2
+
+**Fixes applied:** github-env-injection
+
+**Notes:**
+
+In action.yml I fixed the flagged 'Install dependencies' step. RUNNER_TEMP now has newlines stripped (printf '%s' "$RUNNER_TEMP" | tr -d '\n\r') before VIRTUAL_ENV is written to "$GITHUB_ENV", and $GITHUB_ENV is now quoted. The exported VIRTUAL_ENV and the uv commands are unchanged. I also changed something that wasn't in the findings: the 'Get device type' step writes DEVICE_TYPE, which comes from command output, to $GITHUB_ENV, so it now gets the same newline stripping when it's written. Nothing was run to test either change.
 
