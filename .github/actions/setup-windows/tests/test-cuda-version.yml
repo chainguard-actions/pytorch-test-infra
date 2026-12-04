@@ -1,0 +1,54 @@
+name: Test setup-windows with a CUDA version (mocked Windows tools)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake Windows tools (powershell, cygpath) and EC2-metadata curl shim
+        run: |
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          mkdir -p "$FAKEBIN"
+          cat > "$FAKEBIN/powershell" <<'EOF'
+          #!/bin/sh
+          echo "fake powershell: $*"
+          exit 0
+          EOF
+          cat > "$FAKEBIN/cygpath" <<'EOF'
+          #!/bin/sh
+          echo "$1"
+          EOF
+          cat > "$FAKEBIN/curl" <<'EOF'
+          #!/bin/sh
+          case "$*" in
+            *169.254.169.254*) exit 22 ;;
+          esac
+          exec /usr/bin/curl "$@"
+          EOF
+          chmod +x "$FAKEBIN"/*
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: "12.4"
+      - name: Assert action succeeded even when EC2 metadata is unavailable
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"; exit 1
+          fi
+          echo "PASS"
+      - name: Assert environment variables exported
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          if [ -z "$RUNNER_ARTIFACT_DIR" ] || [ ! -d "$RUNNER_ARTIFACT_DIR" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR not set or missing"; exit 1
+          fi
+          if [ -z "$RUNNER_TEST_RESULTS_DIR" ] || [ ! -d "$RUNNER_TEST_RESULTS_DIR" ]; then
+            echo "FAIL: RUNNER_TEST_RESULTS_DIR not set or missing"; exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,52 @@
+name: Test always-rebuild with push and force-push
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws and docker
+        run: |
+          rm -f /tmp/fake-calls.log /tmp/fake-build-args.txt
+          mkdir -p /tmp/fakebin
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "aws $*" >> /tmp/fake-calls.log
+          echo fake-password
+          EOF
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/bin/sh
+          echo "docker $*" >> /tmp/fake-calls.log
+          case "$1" in login) cat >/dev/null ;; esac
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/aws /tmp/fakebin/docker
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+          chmod +x tests/fixtures/docker/build.sh
+      - id: action
+        uses: .
+        with:
+          docker-image-name: my-image
+          docker-build-dir: tests/fixtures/docker
+          repo-name: myrepo
+          always-rebuild: "true"
+          push: "true"
+          force-push: "true"
+      - name: Assert image pushed
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          HASH="$(git rev-parse HEAD:tests/fixtures/docker)"
+          EXPECTED="308535385114.dkr.ecr.us-east-1.amazonaws.com/myrepo/my-image:${HASH}"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL: expected '$EXPECTED'"
+            exit 1
+          fi
+          cat /tmp/fake-calls.log || true
+          if ! grep -qF "docker push $EXPECTED" /tmp/fake-calls.log; then
+            echo "FAIL: expected docker push of $EXPECTED"
+            exit 1
+          fi
+          echo "PASS"

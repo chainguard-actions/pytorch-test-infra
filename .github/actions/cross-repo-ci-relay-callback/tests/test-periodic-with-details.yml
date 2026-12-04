@@ -1,0 +1,60 @@
+name: Test periodic callback with optional details
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:18762/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: fake-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock OIDC/relay server
+        run: |
+          mkdir -p /tmp/relay
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18762 /tmp/relay > /tmp/relay/server.log 2>&1 &
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:18762/health && break; sleep 0.5; done
+          curl -sf http://127.0.0.1:18762/health || { cat /tmp/relay/server.log; exit 1; }
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: failure
+          event-type: periodic
+          delivery-id: fedcba9876543210fedcba9876543210fedcba98
+          job-name: build-cuda
+          artifact-url: https://example.com/artifacts/123
+          test-results: '{"passed": 10, "failed": 2, "skipped": 1}'
+          failed-tests-detail: '[{"name":"test_foo","classname":"TestBar","message":"AssertionError"},{"name":"test_baz"}]'
+          triage-verdict: '{"schema_version":1,"category":"flake","confidence":"low","summary":"timeout"}'
+          callback-url: http://127.0.0.1:18762/callback
+          max-time: 20
+      - name: Assert callback payload
+        run: |
+          f=/tmp/relay/requests/1.json
+          if [ ! -f "$f" ]; then echo "FAIL: no callback request recorded"; cat /tmp/relay/server.log; exit 1; fi
+          cat "$f"; echo
+          python3 - "$f" <<'EOF'
+          import json, sys
+          p = json.load(open(sys.argv[1]))
+          w = p["workflow"]
+          def check(cond, msg):
+              if not cond:
+                  print("FAIL:", msg); sys.exit(1)
+          check(p["event_type"] == "periodic", "event_type")
+          check(p["delivery_id"] == "fedcba9876543210fedcba9876543210fedcba98", "delivery_id")
+          check(w["status"] == "completed", "status")
+          check(w["conclusion"] == "failure", "conclusion")
+          check(w["job_name"] == "build-cuda", "job_name")
+          check(w["artifact_url"] == "https://example.com/artifacts/123", "artifact_url")
+          check(w["test_results"] == {"passed": 10, "failed": 2, "skipped": 1}, "test_results")
+          d = w["failed_tests_detail"]
+          check(isinstance(d, list) and len(d) == 2, "failed_tests_detail length")
+          check(d[0]["name"] == "test_foo" and d[0]["classname"] == "TestBar", "failed_tests_detail[0]")
+          tv = w["triage_verdict"]
+          check(tv["category"] == "flake" and tv["confidence"] == "low" and tv["summary"] == "timeout", "triage_verdict")
+          print("PASS")
+          EOF

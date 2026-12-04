@@ -1,0 +1,31 @@
+name: Test malformed metrics file skips upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_SHARED_CREDENTIALS_FILE: /nonexistent/aws-credentials
+      AWS_CONFIG_FILE: /nonexistent/aws-config
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create truncated metrics file
+        run: |
+          rm -f /tmp/claude_usage.json
+          mkdir -p "$RUNNER_TEMP"
+          printf '[{"type":"result","duration_ms":7303012' > "$RUNNER_TEMP/claude-output-invalid.json"
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/claude-output-invalid.json
+      - name: Assert step succeeded and no payload built
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: expected success"; exit 1; fi
+          if [ -f /tmp/claude_usage.json ]; then
+            echo "FAIL: payload should not have been built"; cat /tmp/claude_usage.json; exit 1
+          fi
+          echo "PASS"

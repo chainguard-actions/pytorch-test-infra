@@ -1,0 +1,47 @@
+name: Test custom registry and login failure tolerance
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws and docker (login always fails)
+        run: |
+          mkdir -p /tmp/fakebin
+          rm -f /tmp/docker.log
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "fake-ecr-password"
+          EOF
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/bin/sh
+          echo "docker $*" >> /tmp/docker.log
+          case "$1" in
+            login) cat > /dev/null; exit 1 ;;
+            manifest) exit 1 ;;
+            inspect) exit 1 ;;
+            pull) exit 0 ;;
+          esac
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/aws /tmp/fakebin/docker
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image: my.registry.example/team/image:abc
+          docker-registry: my.registry.example
+      - name: Assert custom registry login retried and pull still happened
+        run: |
+          cat /tmp/docker.log
+          N=$(grep -c "^docker login -u AWS --password-stdin my.registry.example$" /tmp/docker.log)
+          echo "login attempts: $N"
+          if [ "$N" != "3" ]; then echo "FAIL: expected 3 login attempts to custom registry"; exit 1; fi
+          if grep -q "308535385114" /tmp/docker.log; then
+            echo "FAIL: default registry used"; exit 1
+          fi
+          if ! grep -q "^docker pull my.registry.example/team/image:abc$" /tmp/docker.log; then
+            echo "FAIL: docker pull not called"; exit 1
+          fi
+          echo "PASS"

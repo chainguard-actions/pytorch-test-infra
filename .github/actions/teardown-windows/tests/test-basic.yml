@@ -1,0 +1,52 @@
+name: Test basic teardown (no ssh sessions)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide pwsh and a powershell shim
+        run: |
+          set -e
+          if ! command -v pwsh >/dev/null 2>&1; then
+            case "$(uname -m)" in
+              aarch64|arm64) ARCH=arm64 ;;
+              *) ARCH=x64 ;;
+            esac
+            V=7.4.6
+            mkdir -p /tmp/pwsh
+            curl -sSfL -o /tmp/pwsh.tar.gz \
+              "https://github.com/PowerShell/PowerShell/releases/download/v${V}/powershell-${V}-linux-${ARCH}.tar.gz"
+            tar -xzf /tmp/pwsh.tar.gz -C /tmp/pwsh
+            chmod +x /tmp/pwsh/pwsh
+            echo "/tmp/pwsh" >> "$GITHUB_PATH"
+          fi
+          chmod +x "$GITHUB_WORKSPACE/tests/fixtures/bin/powershell"
+          echo "$GITHUB_WORKSPACE/tests/fixtures/bin" >> "$GITHUB_PATH"
+          rm -f /tmp/powershell-shim.log
+      - name: Sanity check shim
+        run: |
+          command -v powershell
+          command -v pwsh
+          rm -f /tmp/powershell-shim.log
+      - id: action
+        uses: .
+        timeout-minutes: 5
+      - name: Assert both teardown steps ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat /tmp/powershell-shim.log || true
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          COUNT=$(grep -c '^invoked:' /tmp/powershell-shim.log || true)
+          echo "powershell invocations: $COUNT"
+          if [ "$COUNT" != "2" ]; then
+            echo "FAIL: expected 2 powershell steps to run"
+            exit 1
+          fi
+          echo "PASS"

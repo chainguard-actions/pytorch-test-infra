@@ -1,0 +1,81 @@
+name: Test long python version and stale repo dir removal
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      REPOSITORY: octocat/Hello-World
+      REF: master
+      PACKAGE_TYPE: wheel
+      PYTHON_VERSION: "3.12.4"
+      CU_VERSION: cpu
+      GPU_ARCH_VERSION: cpu
+      GPU_ARCH_TYPE: cpu
+      ARCH: x86_64
+      CHANNEL: nightly
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide test-infra/tools/pkg-helpers in the workspace
+        run: |
+          set -eux
+          cd "$GITHUB_WORKSPACE"
+          if [ -d test-infra/tools/pkg-helpers ]; then
+            echo "already present"
+          elif [ -d tools/pkg-helpers ]; then
+            mkdir -p test-infra/tools
+            cp -r tools/pkg-helpers test-infra/tools/
+          else
+            rm -rf test-infra
+            git clone --depth 1 --filter=blob:none --sparse https://github.com/pytorch/test-infra test-infra
+            git -C test-infra sparse-checkout set tools/pkg-helpers
+          fi
+          ls test-infra/tools/pkg-helpers
+      - name: Create stale repository directory
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/octocat/Hello-World"
+          echo stale > "$GITHUB_WORKSPACE/octocat/Hello-World/stale-marker.txt"
+      - id: action
+        uses: .
+        with:
+          repository: octocat/Hello-World
+          ref: master
+          submodules: "false"
+          setup-miniconda: "true"
+          python-version: "3.12.4"
+          cuda-version: cpu
+          arch: x86_64
+      - name: Assert stale dir removed and repo checked out
+        run: |
+          if [ -f "$GITHUB_WORKSPACE/octocat/Hello-World/stale-marker.txt" ]; then
+            echo "FAIL: stale marker still present"
+            exit 1
+          fi
+          if [ ! -f "$GITHUB_WORKSPACE/octocat/Hello-World/README" ]; then
+            echo "FAIL: README not found"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert ARTIFACT_NAME uses short python version
+        run: |
+          echo "ARTIFACT_NAME: ${ARTIFACT_NAME:-}"
+          if [ "${ARTIFACT_NAME:-}" != "octocat_Hello-World_master_3.12_cpu_x86_64" ]; then
+            echo "FAIL: unexpected ARTIFACT_NAME"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert conda build environment python version
+        shell: bash -l {0}
+        run: |
+          echo "CONDA_ENV: ${CONDA_ENV:-}"
+          if [ -z "${CONDA_ENV:-}" ] || [ ! -d "$CONDA_ENV" ]; then
+            echo "FAIL: CONDA_ENV missing"
+            exit 1
+          fi
+          VER=$(${CONDA_RUN} python -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')
+          echo "python in env: $VER"
+          if [ "$VER" != "3.12.4" ]; then
+            echo "FAIL: expected python 3.12.4"
+            exit 1
+          fi
+          echo "PASS"

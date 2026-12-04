@@ -1,0 +1,46 @@
+name: Test custom-tag-prefix input and custom registry
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws and docker
+        run: |
+          rm -f /tmp/fake-calls.log /tmp/fake-build-args.txt
+          mkdir -p /tmp/fakebin
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "aws $*" >> /tmp/fake-calls.log
+          echo fake-password
+          EOF
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/bin/sh
+          echo "docker $*" >> /tmp/fake-calls.log
+          case "$1" in login) cat >/dev/null ;; esac
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/aws /tmp/fakebin/docker
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image-name: my-image
+          docker-build-dir: tests/fixtures/docker
+          docker-registry: registry.example.com
+          custom-tag-prefix: pre
+          repo-name: otherrepo
+      - name: Assert prefixed tag and custom registry
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          HASH="$(git rev-parse HEAD:tests/fixtures/docker)"
+          EXPECTED="registry.example.com/otherrepo/my-image:pre-${HASH}"
+          echo "actual: $ACTUAL"
+          echo "expected: $EXPECTED"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL"
+            exit 1
+          fi
+          echo "PASS"

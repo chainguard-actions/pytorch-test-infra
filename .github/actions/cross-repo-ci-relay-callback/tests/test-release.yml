@@ -1,0 +1,48 @@
+name: Test release callback
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:18763/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: fake-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock OIDC/relay server
+        run: |
+          mkdir -p /tmp/relay
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18763 /tmp/relay > /tmp/relay/server.log 2>&1 &
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:18763/health && break; sleep 0.5; done
+          curl -sf http://127.0.0.1:18763/health || { cat /tmp/relay/server.log; exit 1; }
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: success
+          event-type: release
+          delivery-id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          release-tag: v2.9.0-rc1
+          callback-url: http://127.0.0.1:18763/callback
+      - name: Assert callback payload
+        run: |
+          f=/tmp/relay/requests/1.json
+          if [ ! -f "$f" ]; then echo "FAIL: no callback request recorded"; cat /tmp/relay/server.log; exit 1; fi
+          cat "$f"; echo
+          python3 - "$f" <<'EOF'
+          import json, sys
+          p = json.load(open(sys.argv[1]))
+          def check(cond, msg):
+              if not cond:
+                  print("FAIL:", msg); sys.exit(1)
+          check(p["event_type"] == "release", "event_type")
+          check(p["release_tag"] == "v2.9.0-rc1", "release_tag")
+          check(p["delivery_id"] == "a" * 40, "delivery_id")
+          check(p["payload"]["head_sha"] == "a" * 40, "head_sha")
+          check(p["workflow"]["status"] == "completed", "status")
+          check(p["workflow"]["conclusion"] == "success", "conclusion")
+          print("PASS")
+          EOF

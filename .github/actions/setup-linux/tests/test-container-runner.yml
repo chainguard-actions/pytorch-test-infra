@@ -1,0 +1,81 @@
+name: Test setup inside a container runner (/.incontainer marker)
+on:
+  workflow_dispatch:
+env:
+  CI: "true"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock tools and container marker
+        run: |
+          set -eu
+          MOCK="$RUNNER_TEMP/mockbin"
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          mkdir -p "$MOCK"
+          : > "$LOG"
+          touch /.incontainer 2>/dev/null || sudo touch /.incontainer
+          ls -la /.incontainer
+
+          cat > "$MOCK/aws" <<EOF
+          #!/bin/bash
+          echo "aws \$*" >> "$LOG"
+          case "\$*" in
+            "sts get-caller-identity"*)
+              echo '{'
+              echo '    "Account": "210987654321",'
+              echo '}'
+              ;;
+            "ecr get-login-password"*) echo "mock-ecr-password" ;;
+          esac
+          exit 0
+          EOF
+
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/bash
+          echo "docker \$*" >> "$LOG"
+          [ "\$1" = "login" ] && cat > /dev/null
+          exit 0
+          EOF
+
+          cat > "$MOCK/curl" <<EOF
+          #!/bin/bash
+          case "\$*" in
+            *169.254.169.254*) echo "mock-metadata"; exit 0 ;;
+          esac
+          exit 1
+          EOF
+
+          cat > "$MOCK/sudo" <<EOF
+          #!/bin/bash
+          exec "\$@"
+          EOF
+
+          chmod +x "$MOCK"/*
+          echo "$MOCK" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert container-runner behavior
+        run: |
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          cat "$LOG"
+          grep -q "docker login --username AWS --password-stdin 210987654321.dkr.ecr.us-east-1.amazonaws.com" "$LOG" || { echo "FAIL: docker login not called with expected registry"; exit 1; }
+          if grep -q "docker system prune" "$LOG"; then
+            echo "FAIL: docker cleanup should be skipped in a container runner"
+            exit 1
+          fi
+          if [ "$RUNNER_ARTIFACT_DIR" != "${RUNNER_TEMP}/artifacts" ] || [ ! -d "$RUNNER_ARTIFACT_DIR" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR='$RUNNER_ARTIFACT_DIR'"
+            exit 1
+          fi
+          if ls /dev/nvidia[0-9] >/dev/null 2>&1; then
+            echo "GPU device present; GPU_FLAG=${GPU_FLAG:-}"
+          elif [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG set without GPU device: $GPU_FLAG"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Cleanup marker
+        if: always()
+        run: rm -f /.incontainer 2>/dev/null || sudo rm -f /.incontainer || true

@@ -1,0 +1,37 @@
+name: Test push=false with default context
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          rm -rf /tmp/fake-docker
+          mkdir -p /tmp/fake-docker/bin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker/docker" /tmp/fake-docker/bin/docker
+          chmod +x /tmp/fake-docker/bin/docker
+          echo success > /tmp/fake-docker/mode
+          echo /tmp/fake-docker/bin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: example.com/img:1
+          push: 'false'
+          connect-delay: '0'
+      - name: Assert output and args
+        shell: bash
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          [ "$ACTUAL" = "example.com/img:1" ] || { echo "FAIL: wrong image output"; exit 1; }
+          cat /tmp/fake-docker/args-1
+          grep -qx -- "--push" /tmp/fake-docker/args-1 && { echo "FAIL: --push should not be passed"; exit 1; }
+          for opt in --file --target --build-arg --label --cache-from --cache-to; do
+            grep -qx -- "$opt" /tmp/fake-docker/args-1 && { echo "FAIL: unexpected $opt"; exit 1; }
+          done
+          last=$(tail -n1 /tmp/fake-docker/args-1)
+          [ "$last" = "." ] || { echo "FAIL: default context should be '.', got '$last'"; exit 1; }
+          echo "PASS"

@@ -1,0 +1,119 @@
+name: Test basic setup on a non-container runner (mocked tools)
+on:
+  workflow_dispatch:
+env:
+  CI: "true"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock tools (aws, docker, curl, sudo, lspci)
+        run: |
+          set -eu
+          MOCK="$RUNNER_TEMP/mockbin"
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          mkdir -p "$MOCK"
+          : > "$LOG"
+          rm -f /.incontainer /.inarc 2>/dev/null || sudo rm -f /.incontainer /.inarc 2>/dev/null || true
+
+          cat > "$MOCK/aws" <<EOF
+          #!/bin/bash
+          echo "aws \$*" >> "$LOG"
+          case "\$*" in
+            "sts get-caller-identity"*)
+              echo '{'
+              echo '    "UserId": "AIDATEST",'
+              echo '    "Account": "123456789012",'
+              echo '    "Arn": "arn:aws:iam::123456789012:user/test"'
+              echo '}'
+              ;;
+            "ecr get-login-password"*)
+              echo "mock-ecr-password"
+              ;;
+          esac
+          exit 0
+          EOF
+
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/bash
+          echo "docker \$*" >> "$LOG"
+          if [ "\$1" = "login" ]; then
+            pw=\$(cat)
+            echo "docker-login-password: \$pw" >> "$LOG"
+          fi
+          exit 0
+          EOF
+
+          cat > "$MOCK/curl" <<EOF
+          #!/bin/bash
+          echo "curl \$*" >> "$LOG"
+          case "\$*" in
+            *169.254.169.254*) echo "mock-metadata"; exit 0 ;;
+          esac
+          exit 1
+          EOF
+
+          cat > "$MOCK/sudo" <<EOF
+          #!/bin/bash
+          echo "sudo \$*" >> "$LOG"
+          exec "\$@"
+          EOF
+
+          cat > "$MOCK/lspci" <<EOF
+          #!/bin/bash
+          echo "00:00.0 Host bridge: Mock Corp"
+          EOF
+
+          chmod +x "$MOCK"/*
+          echo "$MOCK" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert environment variables and directories
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          echo "RUNNER_DOCS_DIR=$RUNNER_DOCS_DIR"
+          for pair in "RUNNER_ARTIFACT_DIR:artifacts" "RUNNER_TEST_RESULTS_DIR:test-results" "RUNNER_DOCS_DIR:docs"; do
+            name="${pair%%:*}"; sub="${pair##*:}"
+            val="${!name}"
+            if [ "$val" != "${RUNNER_TEMP}/${sub}" ]; then
+              echo "FAIL: $name='$val', expected '${RUNNER_TEMP}/${sub}'"
+              exit 1
+            fi
+            if [ ! -d "$val" ]; then
+              echo "FAIL: directory $val does not exist"
+              exit 1
+            fi
+          done
+          if [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG unexpectedly set: $GPU_FLAG"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert github env file preserved
+        run: |
+          F="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          if [ ! -f "$F" ]; then
+            echo "FAIL: $F not found"
+            exit 1
+          fi
+          cat "$F" | cut -c1-80
+          for p in '^GITHUB' '^CI' '^RUNNER'; do
+            if ! grep -q "$p" "$F"; then
+              echo "FAIL: no lines matching $p in $F"
+              exit 1
+            fi
+          done
+          echo "PASS"
+      - name: Assert ECR login and docker cleanup
+        run: |
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          cat "$LOG"
+          grep -q "aws sts get-caller-identity" "$LOG" || { echo "FAIL: sts not called"; exit 1; }
+          grep -q "aws ecr get-login-password --region us-east-1" "$LOG" || { echo "FAIL: ecr get-login-password not called"; exit 1; }
+          grep -q "docker login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com" "$LOG" || { echo "FAIL: docker login not called with expected registry"; exit 1; }
+          grep -q "docker-login-password: mock-ecr-password" "$LOG" || { echo "FAIL: password not piped to docker login"; exit 1; }
+          grep -q "docker system prune -af" "$LOG" || { echo "FAIL: docker system prune not called"; exit 1; }
+          grep -q "169.254.169.254/latest/meta-data/instance-id" "$LOG" || { echo "FAIL: EC2 metadata not queried"; exit 1; }
+          echo "PASS"

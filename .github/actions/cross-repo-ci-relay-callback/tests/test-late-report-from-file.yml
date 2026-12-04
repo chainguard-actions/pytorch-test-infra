@@ -1,0 +1,59 @@
+name: Test late-report list read from file and chunked
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:18765/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: fake-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock OIDC/relay server
+        run: |
+          mkdir -p /tmp/relay
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18765 /tmp/relay > /tmp/relay/server.log 2>&1 &
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:18765/health && break; sleep 0.5; done
+          curl -sf http://127.0.0.1:18765/health || { cat /tmp/relay/server.log; exit 1; }
+      - name: Write a 60-entry verdict list
+        run: |
+          python3 - <<'EOF'
+          import json
+          reports = [
+              {"delivery_id": f"d{i}", "workflow_name": "wf", "job_name": f"job-{i}",
+               "triage_verdict": {"schema_version": 1, "category": "flake",
+                                  "confidence": "low", "summary": f"s{i}"}}
+              for i in range(60)
+          ]
+          json.dump(reports, open("/tmp/verdicts.json", "w"))
+          EOF
+      - id: action
+        uses: .
+        with:
+          event-type: late-report
+          callback-url: http://127.0.0.1:18765/callback
+          triage-verdict-list: '@/tmp/verdicts.json'
+      - name: Assert list was split into two requests
+        run: |
+          ls -la /tmp/relay/requests
+          for n in 1 2; do
+            if [ ! -f /tmp/relay/requests/$n.json ]; then echo "FAIL: request $n missing"; exit 1; fi
+          done
+          if [ -f /tmp/relay/requests/3.json ]; then echo "FAIL: expected exactly two requests"; exit 1; fi
+          python3 <<'EOF'
+          import json, sys
+          a = json.load(open("/tmp/relay/requests/1.json"))
+          b = json.load(open("/tmp/relay/requests/2.json"))
+          print("chunk sizes:", len(a["reports"]), len(b["reports"]))
+          if a["event_type"] != "late-report" or b["event_type"] != "late-report":
+              print("FAIL: event_type"); sys.exit(1)
+          if len(a["reports"]) != 50 or len(b["reports"]) != 10:
+              print("FAIL: expected chunks of 50 and 10"); sys.exit(1)
+          names = [r["job_name"] for r in a["reports"] + b["reports"]]
+          if names != [f"job-{i}" for i in range(60)]:
+              print("FAIL: reports out of order or missing"); sys.exit(1)
+          print("PASS")
+          EOF

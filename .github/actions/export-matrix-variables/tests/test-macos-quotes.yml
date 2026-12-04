@@ -1,0 +1,40 @@
+name: Test non-linux target (quotes flag added)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create stub export script
+        run: |
+          mkdir -p test-infra/.github/scripts
+          cat > test-infra/.github/scripts/export_matrix_variables.py <<'EOF'
+          import json, os, sys
+          args = sys.argv[1:]
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "stub_args.txt"), "w") as f:
+              f.write(" ".join(args) + "\n")
+          quotes = "--add-quotes-around-value" in args
+          path = args[args.index("--input-file") + 1]
+          with open(path) as f:
+              data = json.load(f)
+          for k, v in data.items():
+              if quotes:
+                  print(f'{k.upper()}="{v}"')
+              else:
+                  print(f"{k.upper()}={v}")
+          EOF
+          rm -f "$RUNNER_TEMP/github_env_${GITHUB_RUN_ID}" "$RUNNER_TEMP/stub_args.txt"
+      - id: action
+        uses: .
+        with:
+          binary-matrix: '{"desired_cuda": "cpu"}'
+          target-os: macos
+      - name: Assert quoted values
+        run: |
+          ENVF="$RUNNER_TEMP/github_env_${GITHUB_RUN_ID}"
+          echo "--- args"; cat "$RUNNER_TEMP/stub_args.txt"
+          echo "--- env file"; cat "$ENVF"
+          grep -q -- '--add-quotes-around-value' "$RUNNER_TEMP/stub_args.txt" || { echo "FAIL: quotes flag missing"; exit 1; }
+          grep -qx 'DESIRED_CUDA="cpu"' "$ENVF" || { echo "FAIL: quoted DESIRED_CUDA missing"; exit 1; }
+          echo "PASS"

@@ -1,0 +1,28 @@
+name: Test missing metrics file skips upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_SHARED_CREDENTIALS_FILE: /nonexistent/aws-credentials
+      AWS_CONFIG_FILE: /nonexistent/aws-config
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure clean state
+        run: rm -f /tmp/claude_usage.json
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/does-not-exist-claude.json
+      - name: Assert step succeeded and no payload built
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: expected success"; exit 1; fi
+          if [ -f /tmp/claude_usage.json ]; then
+            echo "FAIL: payload should not have been built"; exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,43 @@
+name: Test invalid triage-verdict is dropped, callback still sent
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:18771/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: fake-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock OIDC/relay server
+        run: |
+          mkdir -p /tmp/relay
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18771 /tmp/relay > /tmp/relay/server.log 2>&1 &
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:18771/health && break; sleep 0.5; done
+          curl -sf http://127.0.0.1:18771/health || { cat /tmp/relay/server.log; exit 1; }
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: cancelled
+          event-type: nightly
+          delivery-id: 0123456789abcdef0123456789abcdef01234567
+          triage-verdict: 'this is {not json'
+          callback-url: http://127.0.0.1:18771/callback
+      - name: Assert callback sent without triage_verdict
+        run: |
+          f=/tmp/relay/requests/1.json
+          if [ ! -f "$f" ]; then echo "FAIL: no callback request recorded"; cat /tmp/relay/server.log; exit 1; fi
+          cat "$f"; echo
+          python3 - "$f" <<'EOF'
+          import json, sys
+          w = json.load(open(sys.argv[1]))["workflow"]
+          if "triage_verdict" in w:
+              print("FAIL: invalid verdict should have been dropped"); sys.exit(1)
+          if w["conclusion"] != "cancelled":
+              print("FAIL: conclusion"); sys.exit(1)
+          print("PASS")
+          EOF

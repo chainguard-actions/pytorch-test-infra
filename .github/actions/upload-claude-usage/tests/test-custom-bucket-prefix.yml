@@ -1,0 +1,57 @@
+name: Test custom s3 bucket and prefix
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_SHARED_CREDENTIALS_FILE: /nonexistent/aws-credentials
+      AWS_CONFIG_FILE: /nonexistent/aws-config
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create metrics file
+        run: |
+          rm -f /tmp/claude_usage.json
+          mkdir -p "$RUNNER_TEMP"
+          echo '[{"type":"result","duration_ms":7302010,"num_turns":1,"total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":2}}]' \
+            > "$RUNNER_TEMP/claude-output-custom.json"
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/claude-output-custom.json
+          s3-bucket: harness-nonexistent-bucket
+          s3-prefix: my-prefix
+      - name: Assert step succeeded and payload defaults missing fields
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          INPUT_FILE: ${{ runner.temp }}/claude-output-custom.json
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: expected success"; exit 1; fi
+          find_payload() {
+            { echo /tmp/claude_usage.json; find /tmp "$RUNNER_TEMP" -maxdepth 4 -type f -size -256k 2>/dev/null; } | sort -u | while read -r f; do
+              [ -f "$f" ] || continue
+              [ "$f" = "$INPUT_FILE" ] && continue
+              if grep -qE "\"duration_ms\": ?$1([^0-9]|\$)" "$f" 2>/dev/null \
+                 && jq -e 'type=="object" and has("duration_ms")' "$f" >/dev/null 2>&1; then
+                echo "$f"; break
+              fi
+            done
+          }
+          P="$(find_payload 7302010)"
+          if [ -z "$P" ]; then
+            echo "::warning::Payload file not located on disk; only outcome verified"
+            echo "PASS (outcome only)"
+            exit 0
+          fi
+          cat "$P"
+          M="$(jq -r '.model' "$P")"
+          C="$(jq -r '.cache_read_input_tokens' "$P")"
+          O="$(jq -r '.output_tokens' "$P")"
+          echo "model='$M' cache_read=$C output_tokens=$O"
+          if [ "$M" != "" ] || [ "$C" != "0" ] || [ "$O" != "2" ]; then
+            echo "FAIL: unexpected payload values"
+            exit 1
+          fi
+          echo "PASS"

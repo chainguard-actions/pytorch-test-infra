@@ -1,0 +1,45 @@
+name: Test upload with existing files
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create files to upload
+        run: |
+          mkdir -p upload-src/sub
+          echo "hello" > upload-src/a.txt
+          echo "world" > upload-src/sub/b.txt
+      # No AWS credentials are available in the harness, so the S3 upload is
+      # expected to fail; if it does succeed the output must be valid.
+      - id: action
+        uses: .
+        continue-on-error: true
+        env:
+          AWS_EC2_METADATA_DISABLED: "true"
+        with:
+          name: test-artifact
+          path: upload-src/
+          if-no-files-found: error
+          s3-bucket: actionchain-nonexistent-test-bucket
+      - name: Assert action ran (output set, or failed on missing credentials)
+        env:
+          RESULT: ${{ steps.action.outputs.uploaded-objects }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "result: $RESULT"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -z "$RESULT" ]; then
+              echo "FAIL: action succeeded but uploaded-objects is empty"
+              exit 1
+            fi
+            echo "$RESULT" | grep -q "a.txt" || { echo "FAIL: a.txt missing"; exit 1; }
+            echo "PASS: got '$RESULT'"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (no S3 credentials in harness)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

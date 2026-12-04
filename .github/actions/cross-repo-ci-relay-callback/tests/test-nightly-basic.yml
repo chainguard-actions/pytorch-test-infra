@@ -1,0 +1,70 @@
+name: Test nightly self-report callback
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:18761/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: fake-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock OIDC/relay server
+        run: |
+          mkdir -p /tmp/relay
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18761 /tmp/relay > /tmp/relay/server.log 2>&1 &
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:18761/health && break; sleep 0.5; done
+          curl -sf http://127.0.0.1:18761/health || { cat /tmp/relay/server.log; exit 1; }
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: success
+          event-type: nightly
+          delivery-id: 0123456789abcdef0123456789abcdef01234567
+          callback-url: http://127.0.0.1:18761/callback/
+      - name: Assert callback payload
+        run: |
+          cat /tmp/relay/server.log || true
+          f=/tmp/relay/requests/1.json
+          if [ ! -f "$f" ]; then echo "FAIL: no callback request recorded"; exit 1; fi
+          if [ -f /tmp/relay/requests/2.json ]; then echo "FAIL: expected exactly one request"; exit 1; fi
+          cat "$f"; echo
+          echo "path: $(cat /tmp/relay/requests/1.path)"
+          python3 - "$f" <<'EOF'
+          import json, sys
+          p = json.load(open(sys.argv[1]))
+          w = p["workflow"]
+          def check(cond, msg):
+              if not cond:
+                  print("FAIL:", msg); sys.exit(1)
+          check(p["event_type"] == "nightly", "event_type")
+          check(p["delivery_id"] == "0123456789abcdef0123456789abcdef01234567", "delivery_id")
+          check(p["payload"]["head_sha"] == p["delivery_id"], "head_sha")
+          check(p["payload"]["repository"]["full_name"] == "pytorch/pytorch", "repository")
+          check("release_tag" not in p, "release_tag should be absent")
+          check(w["schema_version"] == "1", "schema_version")
+          check(w["status"] == "completed", "status")
+          check(w["conclusion"] == "success", "conclusion")
+          check(w["name"] == "Test nightly self-report callback", "workflow name: %r" % w["name"])
+          check(w["job_name"] == "test", "job_name default should be github.job: %r" % w["job_name"])
+          check(w["started_at"] and w["completed_at"], "timestamps")
+          check(w["check_run_id"], "check_run_id")
+          check("/actions/runs/" in w["url"], "url")
+          for k in ("test_results", "failed_tests_detail", "triage_verdict", "artifact_url"):
+              check(k not in w, k + " should be absent")
+          print("PASS")
+          EOF
+          path="$(cat /tmp/relay/requests/1.path)"
+          if [ "$path" != "/callback" ]; then echo "FAIL: trailing slash not stripped: $path"; exit 1; fi
+          auth="$(cat /tmp/relay/requests/1.auth)"
+          if [ "$auth" != "Bearer fake-oidc-jwt" ]; then echo "FAIL: unexpected auth header"; exit 1; fi
+          q="$(cat /tmp/relay/token_query)"
+          echo "token query: $q"
+          case "$q" in
+            *audience=pytorch-cross-repo-ci-relay*) echo "PASS: audience" ;;
+            *) echo "FAIL: OIDC audience missing"; exit 1 ;;
+          esac

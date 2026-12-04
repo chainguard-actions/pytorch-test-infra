@@ -1,0 +1,46 @@
+name: Test linux target (no quotes flag)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create stub export script
+        run: |
+          mkdir -p test-infra/.github/scripts
+          cat > test-infra/.github/scripts/export_matrix_variables.py <<'EOF'
+          import json, os, sys
+          args = sys.argv[1:]
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "stub_args.txt"), "w") as f:
+              f.write(" ".join(args) + "\n")
+          quotes = "--add-quotes-around-value" in args
+          path = args[args.index("--input-file") + 1]
+          with open(path) as f:
+              data = json.load(f)
+          for k, v in data.items():
+              if quotes:
+                  print(f'{k.upper()}="{v}"')
+              else:
+                  print(f"{k.upper()}={v}")
+          EOF
+          rm -f "$RUNNER_TEMP/github_env_${GITHUB_RUN_ID}" "$RUNNER_TEMP/stub_args.txt"
+      - id: action
+        uses: .
+        with:
+          binary-matrix: '{"python_version": "3.10", "gpu_arch_type": "cuda"}'
+          target-os: linux
+      - name: Assert exported env file
+        run: |
+          ENVF="$RUNNER_TEMP/github_env_${GITHUB_RUN_ID}"
+          echo "--- matrix json"; cat "$RUNNER_TEMP/matrix_to_export.json"
+          echo "--- args"; cat "$RUNNER_TEMP/stub_args.txt"
+          echo "--- env file"; cat "$ENVF"
+          grep -q '"python_version": "3.10"' "$RUNNER_TEMP/matrix_to_export.json" || { echo "FAIL: matrix json not written"; exit 1; }
+          if grep -q -- '--add-quotes-around-value' "$RUNNER_TEMP/stub_args.txt"; then
+            echo "FAIL: quotes flag should not be passed for linux"; exit 1
+          fi
+          grep -q -- "--input-file $RUNNER_TEMP/matrix_to_export.json" "$RUNNER_TEMP/stub_args.txt" || { echo "FAIL: input-file arg wrong"; exit 1; }
+          grep -qx 'PYTHON_VERSION=3.10' "$ENVF" || { echo "FAIL: PYTHON_VERSION missing"; exit 1; }
+          grep -qx 'GPU_ARCH_TYPE=cuda' "$ENVF" || { echo "FAIL: GPU_ARCH_TYPE missing"; exit 1; }
+          echo "PASS"

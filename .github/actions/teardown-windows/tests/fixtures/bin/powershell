@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Shim: maps the Windows "powershell" shell to pwsh on Linux and loads stubs
+# for Windows-only cmdlets first. Logs each run so tests can count them.
+set -e
+HERE="$(cd "$(dirname "$0")" && pwd)"
+STUBS="$HERE/../pwsh-stubs.ps1"
+echo "invoked: $*" >> /tmp/powershell-shim.log
+cmd=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -command|-Command|-c)
+      shift
+      cmd="$*"
+      break
+      ;;
+  esac
+  shift
+done
+exec pwsh -NoLogo -NoProfile -NonInteractive -Command ". '$STUBS'; $cmd"

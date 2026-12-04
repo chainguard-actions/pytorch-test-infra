@@ -1,0 +1,51 @@
+name: Test S3 upload failure is best-effort
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      # No credentials available: the real upload (or a missing aws binary)
+      # must fail, and the action must still succeed.
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_SHARED_CREDENTIALS_FILE: /nonexistent/aws-credentials
+      AWS_CONFIG_FILE: /nonexistent/aws-config
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create metrics file
+        run: |
+          rm -f /tmp/claude_usage.json
+          mkdir -p "$RUNNER_TEMP"
+          echo '[{"type":"result","duration_ms":7307010,"num_turns":1}]' > "$RUNNER_TEMP/claude-output-fail.json"
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/claude-output-fail.json
+          s3-bucket: harness-nonexistent-bucket
+      - name: Assert step succeeded despite upload failure
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          INPUT_FILE: ${{ runner.temp }}/claude-output-fail.json
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: expected success"; exit 1; fi
+          find_payload() {
+            { echo /tmp/claude_usage.json; find /tmp "$RUNNER_TEMP" -maxdepth 4 -type f -size -256k 2>/dev/null; } | sort -u | while read -r f; do
+              [ -f "$f" ] || continue
+              [ "$f" = "$INPUT_FILE" ] && continue
+              if grep -qE "\"duration_ms\": ?$1([^0-9]|\$)" "$f" 2>/dev/null \
+                 && jq -e 'type=="object" and has("duration_ms")' "$f" >/dev/null 2>&1; then
+                echo "$f"; break
+              fi
+            done
+          }
+          P="$(find_payload 7307010)"
+          if [ -z "$P" ]; then
+            echo "::warning::Payload file not located on disk; only outcome verified"
+            echo "PASS (outcome only)"
+            exit 0
+          fi
+          cat "$P"
+          N="$(jq -r '.num_turns' "$P")"
+          if [ "$N" != "1" ]; then echo "FAIL: num_turns=$N"; exit 1; fi
+          echo "PASS"

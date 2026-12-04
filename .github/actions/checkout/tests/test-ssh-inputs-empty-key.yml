@@ -1,0 +1,39 @@
+name: Test ssh inputs with empty ssh-key falls back to HTTPS token auth
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: main
+          path: ssh-target
+          ssh-key: ''
+          ssh-known-hosts: |
+            github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+      - name: Assert files checked out
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/ssh-target/action.yml" ]; then
+            echo "FAIL: action.yml not found"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert HTTPS remote used (no ssh key provided)
+        run: |
+          URL="$(git -C "$GITHUB_WORKSPACE/ssh-target" remote get-url origin)"
+          echo "origin: $URL"
+          case "$URL" in
+            https://*) echo "PASS" ;;
+            *) echo "FAIL: expected HTTPS origin when ssh-key is empty"; exit 1 ;;
+          esac
+      - name: Assert no sshCommand configured
+        run: |
+          if git -C "$GITHUB_WORKSPACE/ssh-target" config --local --get core.sshCommand; then
+            echo "FAIL: core.sshCommand set although no ssh-key was provided"
+            exit 1
+          fi
+          echo "PASS"

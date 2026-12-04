@@ -1,0 +1,55 @@
+name: Test basic setup of TD scorer
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare a minimal tools/torchci package
+        run: |
+          rm -rf tools/torchci
+          mkdir -p tools/torchci/torchci
+          cat > tools/torchci/requirements.txt <<'EOF'
+          # minimal requirements for test
+          EOF
+          cat > tools/torchci/pyproject.toml <<'EOF'
+          [build-system]
+          requires = ["setuptools>=64"]
+          build-backend = "setuptools.build_meta"
+
+          [project]
+          name = "torchci"
+          version = "0.0.1"
+
+          [tool.setuptools]
+          packages = ["torchci"]
+          EOF
+          echo 'MARKER = "td-scorer-test"' > tools/torchci/torchci/__init__.py
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          v="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $v"
+          if [ "$v" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert torchci installed in editable mode
+        run: |
+          python -m pip show torchci || { echo "FAIL: torchci not installed"; exit 1; }
+          cd /tmp
+          m="$(python -c 'import torchci; print(torchci.MARKER)')"
+          echo "marker: $m"
+          if [ "$m" != "td-scorer-test" ]; then
+            echo "FAIL: torchci not importable from checkout"
+            exit 1
+          fi
+          loc="$(python -c 'import torchci, os; print(os.path.realpath(torchci.__file__))')"
+          echo "location: $loc"
+          case "$loc" in
+            *tools/torchci/torchci/__init__.py) echo "PASS" ;;
+            *) echo "FAIL: not an editable install from tools/torchci"; exit 1 ;;
+          esac

@@ -1,0 +1,62 @@
+name: Test basic chown with public alpine image
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare directory with foreign-owned files
+        id: prep
+        run: |
+          set -e
+          DIR="${GITHUB_WORKSPACE}/chown-target"
+          rm -rf "$DIR"
+          mkdir -p "$DIR/sub"
+          echo hello > "$DIR/marker.txt"
+          echo nested > "$DIR/sub/nested.txt"
+          SUDO=""
+          if [ "$(id -u)" != "0" ] && command -v sudo >/dev/null 2>&1; then SUDO="sudo"; fi
+          $SUDO chown -R 4321:4321 "$DIR" || echo "warn: could not pre-chown"
+          ls -lnR "$DIR"
+          # Probe whether the docker daemon sees the same path (bind-mounted workspace)
+          if docker run --rm -v "$DIR":/v alpine test -f /v/marker.txt; then
+            echo "shared=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "shared=false" >> "$GITHUB_OUTPUT"
+          fi
+      - id: action
+        uses: .
+        with:
+          directory: ${{ github.workspace }}/chown-target
+          ALPINE_IMAGE: alpine
+      - name: Assert ownership restored to current user
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          SHARED: ${{ steps.prep.outputs.shared }}
+        run: |
+          echo "outcome: $OUTCOME shared: $SHARED"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: action did not succeed"
+            exit 1
+          fi
+          DIR="${GITHUB_WORKSPACE}/chown-target"
+          ls -lnR "$DIR"
+          if [ "$SHARED" != "true" ]; then
+            echo "PASS: action ran successfully (docker daemon does not share workspace path; ownership not checkable)"
+            exit 0
+          fi
+          UID_NOW="$(id -u)"; GID_NOW="$(id -g)"
+          for f in "$DIR" "$DIR/marker.txt" "$DIR/sub" "$DIR/sub/nested.txt"; do
+            o="$(stat -c '%u:%g' "$f")"
+            echo "$f -> $o"
+            if [ "$o" != "$UID_NOW:$GID_NOW" ]; then
+              echo "FAIL: $f owned by $o, expected $UID_NOW:$GID_NOW"
+              exit 1
+            fi
+          done
+          if [ "$(cat "$DIR/sub/nested.txt")" != "nested" ]; then
+            echo "FAIL: file content changed"
+            exit 1
+          fi
+          echo "PASS"

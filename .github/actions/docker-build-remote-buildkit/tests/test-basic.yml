@@ -1,0 +1,78 @@
+name: Test basic buildx build with all inputs
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          rm -rf /tmp/fake-docker
+          mkdir -p /tmp/fake-docker/bin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker/docker" /tmp/fake-docker/bin/docker
+          chmod +x /tmp/fake-docker/bin/docker
+          echo success > /tmp/fake-docker/mode
+          echo /tmp/fake-docker/bin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: |
+            ghcr.io/pytorch/test:abc, ghcr.io/pytorch/test:latest
+            ghcr.io/pytorch/test:third
+          context: tests/fixtures
+          file: tests/fixtures/Dockerfile
+          target: final
+          build-args: |
+            FOO=bar
+            BAZ=qux
+          labels: |
+            org.opencontainers.image.title=my image
+          cache-from: type=registry,ref=ghcr.io/pytorch/test:cache
+          cache-to: type=inline
+          connect-attempts: '3'
+          connect-delay: '0'
+      - name: Assert image output is first tag
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/pytorch/test:abc" ]; then
+            echo "FAIL: expected ghcr.io/pytorch/test:abc"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert builder registered and build args assembled
+        shell: bash
+        run: |
+          cat /tmp/fake-docker/calls.log
+          grep -q "CALL buildx create --name remote-buildkit --driver remote --use tcp://buildkitd-" /tmp/fake-docker/calls.log || { echo "FAIL: builder not created"; exit 1; }
+          count=$(cat /tmp/fake-docker/build-count)
+          [ "$count" = "1" ] || { echo "FAIL: expected 1 build, got $count"; exit 1; }
+          ARGS=" $(tr '\n' ' ' < /tmp/fake-docker/args-1)"
+          echo "args:$ARGS"
+          case "$(uname -m)" in aarch64|arm64) plat=linux/arm64 ;; *) plat=linux/amd64 ;; esac
+          for want in \
+            "buildx build " \
+            " --tag ghcr.io/pytorch/test:abc " \
+            " --tag ghcr.io/pytorch/test:latest " \
+            " --tag ghcr.io/pytorch/test:third " \
+            " --platform $plat " \
+            " --file tests/fixtures/Dockerfile " \
+            " --target final " \
+            " --build-arg FOO=bar " \
+            " --build-arg BAZ=qux " \
+            " --label org.opencontainers.image.title=my image " \
+            " --cache-from type=registry,ref=ghcr.io/pytorch/test:cache " \
+            " --cache-to type=inline " \
+            " --push "; do
+            if [[ "$ARGS" != *"$want"* ]]; then
+              echo "FAIL: missing '$want'"
+              exit 1
+            fi
+          done
+          last=$(tail -n1 /tmp/fake-docker/args-1)
+          [ "$last" = "tests/fixtures" ] || { echo "FAIL: context should be last arg, got '$last'"; exit 1; }
+          grep -qx "my image" /tmp/fake-docker/args-1 && { echo "FAIL: label split on space"; exit 1; }
+          grep -qx "org.opencontainers.image.title=my image" /tmp/fake-docker/args-1 || { echo "FAIL: label not a single arg"; exit 1; }
+          echo "PASS"

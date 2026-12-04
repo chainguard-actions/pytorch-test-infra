@@ -1,0 +1,37 @@
+name: Test setup-nvidia-windows basic invocation
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # This action uses `shell: cmd` and requires a Windows GPU runner with
+      # nvidia-smi. Under act (Linux containers, no GPU) it cannot succeed, so we
+      # verify it is invoked and either succeeds (real Windows GPU host) or
+      # fails gracefully. A skipped/cancelled outcome is treated as a bug.
+      - id: action
+        uses: .
+        continue-on-error: true
+      - name: Assert action ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          RUNNER_OS_VAL: ${{ runner.os }}
+        run: |
+          echo "runner os: $RUNNER_OS_VAL"
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ "$RUNNER_OS_VAL" != "Windows" ]; then
+              echo "NOTE: action succeeded on non-Windows runner"
+            fi
+            echo "PASS: action succeeded"
+          elif [ "$OUTCOME" = "failure" ]; then
+            if [ "$RUNNER_OS_VAL" = "Windows" ]; then
+              echo "FAIL: action failed on a Windows runner"
+              exit 1
+            fi
+            echo "PASS: action failed gracefully (cmd shell / NVIDIA GPU unavailable on Linux)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

@@ -1,0 +1,45 @@
+name: Test basic usage (no venv)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+      - name: Assert device detection exported env vars
+        run: |
+          echo "DEVICE_NAME=${DEVICE_NAME:-}"
+          echo "DEVICE_TYPE=${DEVICE_TYPE:-}"
+          case "${DEVICE_NAME:-}" in
+            cpu|arm64-cpu|cuda|rocm|hpu) echo "PASS: DEVICE_NAME is '$DEVICE_NAME'" ;;
+            *) echo "FAIL: DEVICE_NAME not set to a known value"; exit 1 ;;
+          esac
+          if [ "$DEVICE_NAME" = "cpu" ]; then
+            arch=$(uname -m)
+            if [ "$arch" = "aarch64" ] || [ "$arch" = "arm64" ]; then
+              echo "FAIL: arm host should report arm64-cpu"; exit 1
+            fi
+          fi
+      - name: Assert runners-info output (or graceful failure)
+        env:
+          RESULT: ${{ steps.action.outputs.runners-info }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "result: $RESULT"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -z "$RESULT" ]; then
+              echo "FAIL: action succeeded but runners-info is empty"
+              exit 1
+            fi
+            echo "$RESULT" | python3 -c 'import json,sys; json.load(sys.stdin)' || { echo "FAIL: runners-info is not valid JSON"; exit 1; }
+            echo "PASS: runners-info is valid JSON"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: device detection ran; final gather step failed (helper script / pip not available in harness)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

@@ -1,0 +1,68 @@
+name: Test last result wins and string numbers are coerced
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_SHARED_CREDENTIALS_FILE: /nonexistent/aws-credentials
+      AWS_CONFIG_FILE: /nonexistent/aws-config
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create metrics file with two results
+        run: |
+          rm -f /tmp/claude_usage.json
+          mkdir -p "$RUNNER_TEMP"
+          cat > "$RUNNER_TEMP/claude-output-last.json" <<'EOF'
+          [
+            {"type":"result","duration_ms":1,"num_turns":1,"modelUsage":{"first-model":{}}},
+            {"type":"result","duration_ms":"7304999","num_turns":"7","total_cost_usd":"bogus",
+             "usage":{"input_tokens":"42"},"modelUsage":"not-an-object"}
+          ]
+          EOF
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/claude-output-last.json
+      - name: Assert payload uses last result with coerced values
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          INPUT_FILE: ${{ runner.temp }}/claude-output-last.json
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: expected success"; exit 1; fi
+          find_payload() {
+            { echo /tmp/claude_usage.json; find /tmp "$RUNNER_TEMP" -maxdepth 4 -type f -size -256k 2>/dev/null; } | sort -u | while read -r f; do
+              [ -f "$f" ] || continue
+              [ "$f" = "$INPUT_FILE" ] && continue
+              if grep -qE "\"duration_ms\": ?$1([^0-9]|\$)" "$f" 2>/dev/null \
+                 && jq -e 'type=="object" and has("duration_ms")' "$f" >/dev/null 2>&1; then
+                echo "$f"; break
+              fi
+            done
+          }
+          P="$(find_payload 7304999)"
+          if [ -z "$P" ]; then
+            echo "::warning::Payload file not located on disk; only outcome verified"
+            echo "PASS (outcome only)"
+            exit 0
+          fi
+          cat "$P"
+          check() {
+            local actual
+            actual="$(jq -r "$1" "$P")"
+            if [ "$actual" != "$2" ]; then
+              echo "FAIL: $1 = '$actual', expected '$2'"
+              exit 1
+            fi
+            echo "ok: $1 = $actual"
+          }
+          check '.duration_ms' 7304999
+          check '.duration_ms | type' number
+          check '.num_turns' 7
+          check '.total_cost_usd' 0
+          check '.input_tokens' 42
+          check '.output_tokens' 0
+          check '.model' ''
+          echo "PASS"

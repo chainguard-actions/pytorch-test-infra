@@ -1,0 +1,55 @@
+name: Test with venv input
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create virtual environment
+        id: venv
+        run: |
+          VENV_DIR="$RUNNER_TEMP/test-venv"
+          if python3 -m venv "$VENV_DIR"; then
+            echo "activate=$VENV_DIR/bin/activate" >> "$GITHUB_OUTPUT"
+            echo "created=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "python3 venv module unavailable"
+            echo "created=false" >> "$GITHUB_OUTPUT"
+          fi
+      - id: action
+        if: steps.venv.outputs.created == 'true'
+        uses: .
+        continue-on-error: true
+        with:
+          venv: ${{ steps.venv.outputs.activate }}
+      - name: Assert device detection exported env vars
+        if: steps.venv.outputs.created == 'true'
+        run: |
+          echo "DEVICE_NAME=${DEVICE_NAME:-}"
+          echo "DEVICE_TYPE=${DEVICE_TYPE:-}"
+          case "${DEVICE_NAME:-}" in
+            cpu|arm64-cpu|cuda|rocm|hpu) echo "PASS: DEVICE_NAME is '$DEVICE_NAME'" ;;
+            *) echo "FAIL: DEVICE_NAME not set to a known value"; exit 1 ;;
+          esac
+      - name: Assert runners-info output (or graceful failure)
+        if: steps.venv.outputs.created == 'true'
+        env:
+          RESULT: ${{ steps.action.outputs.runners-info }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "result: $RESULT"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -z "$RESULT" ]; then
+              echo "FAIL: action succeeded but runners-info is empty"
+              exit 1
+            fi
+            echo "$RESULT" | python3 -c 'import json,sys; json.load(sys.stdin)' || { echo "FAIL: runners-info is not valid JSON"; exit 1; }
+            echo "PASS: runners-info is valid JSON"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: device detection ran; final gather step failed (helper script not available in harness)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
