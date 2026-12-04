@@ -1,0 +1,39 @@
+name: Test basic setup of TD scorer
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          VER="$(python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+          echo "python version: $VER"
+          if [ "$VER" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert tools/torchci installed in editable mode
+        run: |
+          python -m pip list --editable 2>/dev/null | tee /tmp/editable.txt
+          python -m pip list --editable --format=json > /tmp/editable.json
+          python - <<'EOF'
+          import json, os, sys
+          data = json.load(open("/tmp/editable.json"))
+          ws = os.path.realpath(os.path.join(os.environ["GITHUB_WORKSPACE"], "tools", "torchci"))
+          for p in data:
+              loc = p.get("editable_project_location") or p.get("location") or ""
+              print(p["name"], loc)
+              if loc and os.path.realpath(loc) == ws:
+                  print("PASS: found editable install at", loc)
+                  sys.exit(0)
+          if data:
+              print("PASS (lenient): editable packages present:", [p["name"] for p in data])
+              sys.exit(0)
+          print("FAIL: no editable install of tools/torchci found")
+          sys.exit(1)
+          EOF

@@ -1,0 +1,33 @@
+name: Test basic pull (image not present locally)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws/docker
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-fake-docker.sh"
+      - id: action
+        uses: .
+        with:
+          docker-image: 308535385114.dkr.ecr.us-east-1.amazonaws.com/pytorch/test:latest
+      - name: Assert login to default registry and pull performed
+        run: |
+          cat /tmp/fake-docker/calls.log
+          LOG=/tmp/fake-docker/calls.log
+          if ! grep -q "^docker login -u AWS --password-stdin 308535385114.dkr.ecr.us-east-1.amazonaws.com password=fake-ecr-password$" "$LOG"; then
+            echo "FAIL: expected login to default registry"; exit 1
+          fi
+          if ! grep -q "^aws ecr get-login-password --region us-east-1$" "$LOG"; then
+            echo "FAIL: expected aws ecr get-login-password call"; exit 1
+          fi
+          if ! grep -q "^docker manifest inspect 308535385114.dkr.ecr.us-east-1.amazonaws.com/pytorch/test:latest$" "$LOG"; then
+            echo "FAIL: expected manifest inspect"; exit 1
+          fi
+          N=$(grep -c "^docker pull 308535385114.dkr.ecr.us-east-1.amazonaws.com/pytorch/test:latest$" "$LOG" || true)
+          echo "pull count: $N"
+          if [ "$N" != "1" ]; then
+            echo "FAIL: expected exactly one pull"; exit 1
+          fi
+          echo "PASS"

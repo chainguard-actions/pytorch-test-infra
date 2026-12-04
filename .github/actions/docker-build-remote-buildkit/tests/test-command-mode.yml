@@ -1,0 +1,42 @@
+name: Test command mode
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker on PATH
+        run: |
+          rm -rf /tmp/fake-docker && mkdir -p /tmp/fake-docker/bin
+          cat > /tmp/fake-docker/bin/docker <<'EOF'
+          #!/usr/bin/env bash
+          d=/tmp/fake-docker
+          if [ "$1" = buildx ] && [ "$2" = create ]; then echo "$*" >> "$d/create"; exit 0; fi
+          if [ "$1" = buildx ] && [ "$2" = use ]; then exit 0; fi
+          echo "$*" >> "$d/other"
+          exit 0
+          EOF
+          chmod +x /tmp/fake-docker/bin/docker
+          echo "/tmp/fake-docker/bin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          command: echo "custom build ran" > /tmp/fake-docker/marker && echo "$FOO_VAR" >> /tmp/fake-docker/marker
+          tags: ignored.example.com/should-not:matter
+        env:
+          FOO_VAR: hello-from-env
+      - name: Assert command ran and image output is empty
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+        run: |
+          echo "image: '$IMAGE'"
+          cat /tmp/fake-docker/marker || true
+          fail=0
+          [ -z "$IMAGE" ] || { echo "FAIL: image output should be empty in command mode"; fail=1; }
+          grep -qx "custom build ran" /tmp/fake-docker/marker || { echo "FAIL: command did not run"; fail=1; }
+          grep -qx "hello-from-env" /tmp/fake-docker/marker || { echo "FAIL: env not passed to command"; fail=1; }
+          grep -qF -- "--driver remote" /tmp/fake-docker/create || { echo "FAIL: builder not registered"; fail=1; }
+          [ ! -f /tmp/fake-docker/other ] || { echo "FAIL: unexpected docker build call: $(cat /tmp/fake-docker/other)"; fail=1; }
+          [ "$fail" = 0 ] || exit 1
+          echo "PASS"

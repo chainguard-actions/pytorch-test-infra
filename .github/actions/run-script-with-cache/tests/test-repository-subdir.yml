@@ -1,0 +1,35 @@
+name: Test script run in repository subdirectory
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare subdirectory, env file and script
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/act-subrepo"
+          echo 'export CONDA_RUN=""' > "$GITHUB_WORKSPACE/act-subrepo/build.env"
+          cat > "$GITHUB_WORKSPACE/act-subrepo/run.sh" <<'EOF'
+          pwd > "${GITHUB_WORKSPACE}/act-subrepo/cwd.txt"
+          EOF
+          rm -f "$GITHUB_WORKSPACE/act-subrepo/cwd.txt"
+          echo "BUILD_ENV_FILE=$GITHUB_WORKSPACE/act-subrepo/build.env" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          repository: act-subrepo
+          script: run.sh
+      - name: Assert script ran inside the subdirectory
+        run: |
+          F="$GITHUB_WORKSPACE/act-subrepo/cwd.txt"
+          if [ ! -f "$F" ]; then
+            echo "FAIL: script did not run"
+            exit 1
+          fi
+          ACTUAL="$(cat "$F")"
+          echo "actual cwd: $ACTUAL"
+          case "$ACTUAL" in
+            */act-subrepo) echo "PASS" ;;
+            *) echo "FAIL: expected cwd ending in /act-subrepo"; exit 1 ;;
+          esac

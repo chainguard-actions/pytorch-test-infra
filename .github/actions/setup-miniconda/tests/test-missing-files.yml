@@ -1,0 +1,37 @@
+name: Test nonexistent environment and requirements files are skipped
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          default-packages: "pip"
+          environment-file: tests/fixtures/does-not-exist-environment.yml
+          pip-requirements-file: tests/fixtures/does-not-exist-requirements.txt
+      - name: Assert action succeeded and env usable
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          if [ -z "$CONDA_PREFIX" ] || [ ! -d "$CONDA_PREFIX" ]; then
+            echo "FAIL: CONDA_PREFIX missing"
+            exit 1
+          fi
+          OUT="$($CONDA_RUN python --version 2>&1)"
+          echo "python: $OUT"
+          case "$OUT" in
+            "Python 3.9"*) ;;
+            *) echo "FAIL: expected Python 3.9"; exit 1 ;;
+          esac
+          if $CONDA_RUN python -c 'import six' 2>/dev/null; then
+            echo "note: six present (not from requirements file)"
+          fi
+          echo "PASS"

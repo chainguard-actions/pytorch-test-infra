@@ -1,0 +1,41 @@
+name: Test unparseable metrics file skips upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure jq is available
+        run: |
+          if ! command -v jq >/dev/null 2>&1; then
+            if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
+            $SUDO apt-get update && $SUDO apt-get install -y jq
+          fi
+      - name: Install fake aws CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/aws" <<'EOF'
+          #!/bin/bash
+          echo "$@" >> /tmp/aws-calls.log
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f /tmp/aws-calls.log /tmp/claude_usage.json
+      - name: Create truncated metrics file
+        run: |
+          printf '[{"type": "result", "duration_ms": 12' > "$RUNNER_TEMP/bad.json"
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/bad.json
+      - name: Assert skipped
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: expected success"; exit 1; fi
+          if [ -f /tmp/aws-calls.log ]; then echo "FAIL: aws should not be called"; cat /tmp/aws-calls.log; exit 1; fi
+          if [ -f /tmp/claude_usage.json ]; then echo "FAIL: payload should not be written"; exit 1; fi
+          echo "PASS"

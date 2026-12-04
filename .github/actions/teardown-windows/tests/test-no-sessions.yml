@@ -1,0 +1,78 @@
+name: Test teardown with no ssh sessions
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install PowerShell and a 'powershell' shim
+        run: |
+          set -e
+          echo "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1" >> "$GITHUB_ENV"
+          export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+          if ! command -v pwsh >/dev/null 2>&1; then
+            case "$(uname -m)" in
+              aarch64|arm64) ARCH=arm64 ;;
+              *) ARCH=x64 ;;
+            esac
+            mkdir -p /tmp/pwsh
+            curl -sSfL -o /tmp/pwsh.tar.gz \
+              "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/powershell-7.4.6-linux-${ARCH}.tar.gz"
+            tar -xzf /tmp/pwsh.tar.gz -C /tmp/pwsh
+            chmod +x /tmp/pwsh/pwsh
+            PWSH=/tmp/pwsh/pwsh
+          else
+            PWSH="$(command -v pwsh)"
+          fi
+          mkdir -p "$HOME/shimbin"
+          printf '#!/bin/sh\nexec "%s" "$@"\n' "$PWSH" > "$HOME/shimbin/powershell"
+          chmod +x "$HOME/shimbin/powershell"
+          echo "$HOME/shimbin" >> "$GITHUB_PATH"
+          "$PWSH" -NoProfile -Command 'Write-Output "pwsh $($PSVersionTable.PSVersion)"'
+      - name: Install CIM stubs (Windows-only cmdlets) into the PowerShell profile
+        run: |
+          set -e
+          echo 0 > /tmp/fake-rounds
+          rm -f /tmp/cim-calls
+          mkdir -p "$HOME/.config/powershell"
+          cat > "$HOME/.config/powershell/profile.ps1" <<'EOF'
+          function Get-CimInstance {
+              param($ClassName, $Filter)
+              $f = "/tmp/cim-calls"
+              $n = 0
+              if (Test-Path $f) { $n = [int](Get-Content $f) }
+              $n++
+              Set-Content -Path $f -Value $n
+              $rounds = [int](Get-Content "/tmp/fake-rounds")
+              if ($n -le $rounds) { [pscustomobject]@{ Name = 'sshd.exe' } }
+          }
+          function Get-CimAssociatedInstance {
+              param([Parameter(ValueFromPipeline = $true)]$InputObject, $Association)
+              process {
+                  if ($Association -eq 'Win32_LoggedOnUser') {
+                      $u = 'alice'
+                      if (Test-Path "/tmp/fake-user") { $u = (Get-Content "/tmp/fake-user").Trim() }
+                      [pscustomobject]@{ Name = $u }
+                  } else { $InputObject }
+              }
+          }
+          EOF
+      - id: action
+        uses: .
+      - name: Assert drain check ran exactly once
+        run: |
+          CALLS="$(cat /tmp/cim-calls 2>/dev/null || echo missing)"
+          echo "cim calls: $CALLS"
+          if [ "$CALLS" != "1" ]; then
+            echo "FAIL: expected exactly 1 session query"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert action outcome
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          [ "$OUTCOME" = "success" ] || { echo "FAIL"; exit 1; }
+          echo "PASS"

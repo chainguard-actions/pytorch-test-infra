@@ -1,0 +1,106 @@
+name: Test setup-linux inside a container runner
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install mock binaries (curl metadata, aws, docker, sudo, lspci)
+        run: |
+          set -eu
+          MOCK="$RUNNER_TEMP/mockbin"
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          mkdir -p "$MOCK"
+          : > "$LOG"
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+
+          cat > "$MOCK/curl" <<EOF
+          #!/bin/sh
+          case "\$*" in
+            *169.254.169.254*) echo "curl-metadata \$*" >> "$LOG"; exit 22 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+
+          cat > "$MOCK/aws" <<EOF
+          #!/bin/sh
+          echo "aws \$*" >> "$LOG"
+          case "\$1 \$2" in
+            "sts get-caller-identity")
+              printf '{\n    "UserId": "AIDATEST",\n    "Account": "210987654321",\n    "Arn": "arn:aws:iam::210987654321:user/test"\n}\n'
+              ;;
+            "ecr get-login-password") echo "fake-ecr-password" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/sh
+          echo "docker \$*" >> "$LOG"
+          if [ "\$1" = "login" ]; then
+            pw="\$(cat)"
+            echo "docker-login-password \$pw" >> "$LOG"
+          fi
+          exit 0
+          EOF
+
+          cat > "$MOCK/sudo" <<EOF
+          #!/bin/sh
+          echo "sudo \$*" >> "$LOG"
+          exec "\$@"
+          EOF
+
+          cat > "$MOCK/lspci" <<EOF
+          #!/bin/sh
+          echo "lspci \$*" >> "$LOG"
+          EOF
+
+          chmod +x "$MOCK"/*
+          echo "$MOCK" >> "$GITHUB_PATH"
+
+      - name: Mark as a container runner
+        run: |
+          touch /.incontainer 2>/dev/null || sudo touch /.incontainer
+          [ -f /.incontainer ] || { echo "FAIL: could not create /.incontainer"; exit 1; }
+
+      - id: action
+        uses: .
+
+      - name: Remove container marker
+        if: always()
+        run: rm -f /.incontainer 2>/dev/null || sudo rm -f /.incontainer || true
+
+      - name: Assert ECR login performed
+        run: |
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          cat "$LOG"
+          grep -q "docker login --username AWS --password-stdin 210987654321.dkr.ecr.us-east-1.amazonaws.com" "$LOG" || { echo "FAIL: docker login not called with expected registry"; exit 1; }
+          grep -q "docker-login-password fake-ecr-password" "$LOG" || { echo "FAIL: password not piped"; exit 1; }
+          echo "PASS"
+
+      - name: Assert host-only steps were skipped
+        run: |
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          if grep -q "^lspci" "$LOG"; then echo "FAIL: nvidia check ran in container mode"; exit 1; fi
+          if grep -q "docker system prune" "$LOG"; then echo "FAIL: docker prune ran in container mode"; exit 1; fi
+          if grep -q "docker version" "$LOG"; then echo "FAIL: docker start check ran in container mode"; exit 1; fi
+          echo "PASS"
+
+      - name: Assert environment variables and GPU flag
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          [ "$RUNNER_ARTIFACT_DIR" = "$RUNNER_TEMP/artifacts" ] || { echo "FAIL: RUNNER_ARTIFACT_DIR"; exit 1; }
+          [ "$RUNNER_TEST_RESULTS_DIR" = "$RUNNER_TEMP/test-results" ] || { echo "FAIL: RUNNER_TEST_RESULTS_DIR"; exit 1; }
+          [ "$RUNNER_DOCS_DIR" = "$RUNNER_TEMP/docs" ] || { echo "FAIL: RUNNER_DOCS_DIR"; exit 1; }
+          [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL: artifact dir missing"; exit 1; }
+          echo "GPU_FLAG='${GPU_FLAG:-}'"
+          if compgen -G "/dev/nvidia[0-9]" >/dev/null; then
+            [ "${GPU_FLAG:-}" = "--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all" ] || { echo "FAIL: GPU_FLAG not set despite GPU"; exit 1; }
+          else
+            [ -z "${GPU_FLAG:-}" ] || { echo "FAIL: GPU_FLAG set without GPU"; exit 1; }
+          fi
+          echo "PASS"

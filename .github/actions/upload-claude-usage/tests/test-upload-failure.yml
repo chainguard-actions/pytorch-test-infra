@@ -1,0 +1,45 @@
+name: Test S3 upload failure is best-effort with default bucket/prefix
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure jq is available
+        run: |
+          if ! command -v jq >/dev/null 2>&1; then
+            if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
+            $SUDO apt-get update && $SUDO apt-get install -y jq
+          fi
+      - name: Install failing fake aws CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/aws" <<'EOF'
+          #!/bin/bash
+          echo "$@" >> /tmp/aws-calls.log
+          echo "upload failed: access denied" >&2
+          exit 1
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f /tmp/aws-calls.log /tmp/claude_usage.json
+      - name: Create metrics file
+        run: |
+          echo '[{"type":"result","duration_ms":10,"num_turns":2,"total_cost_usd":0.01}]' > "$RUNNER_TEMP/m.json"
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/m.json
+      - name: Assert step succeeded and attempted upload to default location
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: expected success despite upload failure"; exit 1; fi
+          cat /tmp/aws-calls.log || { echo "FAIL: aws not invoked"; exit 1; }
+          if ! grep -qE '^s3 cp /tmp/claude_usage.json s3://ossci-raw-job-status/claude_code_usage/.+/[0-9]+_[0-9]+\.json$' /tmp/aws-calls.log; then
+            echo "FAIL: unexpected destination"; exit 1
+          fi
+          if [ "$(jq -r '.duration_ms' /tmp/claude_usage.json)" != "10" ]; then echo "FAIL: bad payload"; exit 1; fi
+          echo "PASS"

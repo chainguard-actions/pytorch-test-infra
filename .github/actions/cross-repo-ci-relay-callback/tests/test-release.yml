@@ -1,0 +1,52 @@
+name: Test release callback
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC + relay stand-in
+        run: |
+          rm -f /tmp/relay-requests.jsonl
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" > /tmp/mock-relay.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8765/health >/dev/null && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8765/health || { cat /tmp/mock-relay.log; exit 1; }
+          echo "ACTIONS_ID_TOKEN_REQUEST_URL=http://127.0.0.1:8765/oidc?api-version=2.0" >> "$GITHUB_ENV"
+          echo "ACTIONS_ID_TOKEN_REQUEST_TOKEN=dummy-request-token" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: failure
+          event-type: release
+          delivery-id: fedcba9876543210fedcba9876543210fedcba98
+          release-tag: v2.9.0-rc1
+          job-name: release-test
+          callback-url: http://127.0.0.1:8765/callback
+      - name: Assert release payload
+        run: |
+          cat /tmp/relay-requests.jsonl
+          python3 - <<'EOF'
+          import json, sys
+          reqs = [json.loads(l) for l in open("/tmp/relay-requests.jsonl") if l.strip()]
+          def fail(msg):
+              print("FAIL:", msg); sys.exit(1)
+          if len(reqs) != 1: fail(f"expected 1 request, got {len(reqs)}")
+          p = json.loads(reqs[0]["body"])
+          if p.get("event_type") != "release": fail(f"event_type {p.get('event_type')!r}")
+          if p.get("release_tag") != "v2.9.0-rc1": fail(f"release_tag {p.get('release_tag')!r}")
+          if p.get("delivery_id") != "fedcba9876543210fedcba9876543210fedcba98": fail("delivery_id mismatch")
+          w = p["workflow"]
+          if w["conclusion"] != "failure": fail(f"conclusion {w['conclusion']!r}")
+          if w["job_name"] != "release-test": fail(f"job_name {w['job_name']!r}")
+          if "test_results" in w or "triage_verdict" in w or "artifact_url" in w:
+              fail("unexpected optional fields present")
+          print("PASS")
+          EOF

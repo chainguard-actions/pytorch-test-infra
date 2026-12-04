@@ -1,0 +1,39 @@
+name: Test cache miss runs script
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare env file, script and unique key
+        id: prep
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.act-test/cache-dir"
+          echo 'export CONDA_RUN=""' > "$GITHUB_WORKSPACE/.act-test/build.env"
+          cat > "$GITHUB_WORKSPACE/.act-test/script.sh" <<'EOF'
+          echo "built" > "${GITHUB_WORKSPACE}/.act-test/cache-dir/artifact.txt"
+          EOF
+          rm -f "$GITHUB_WORKSPACE/.act-test/cache-dir/artifact.txt"
+          echo "BUILD_ENV_FILE=$GITHUB_WORKSPACE/.act-test/build.env" >> "$GITHUB_ENV"
+          echo "key=act-test-miss-$(date +%s)-$RANDOM" >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        with:
+          cache-path: .act-test/cache-dir
+          cache-key: ${{ steps.prep.outputs.key }}
+          script: .act-test/script.sh
+      - name: Assert script ran on cache miss
+        run: |
+          F="$GITHUB_WORKSPACE/.act-test/cache-dir/artifact.txt"
+          if [ ! -f "$F" ]; then
+            echo "FAIL: script did not run on cache miss"
+            exit 1
+          fi
+          ACTUAL="$(cat "$F")"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "built" ]; then
+            echo "FAIL: expected 'built'"
+            exit 1
+          fi
+          echo "PASS"

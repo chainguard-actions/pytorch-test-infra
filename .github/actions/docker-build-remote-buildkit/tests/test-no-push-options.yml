@@ -1,0 +1,62 @@
+name: Test push=false with file, target and cache options
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      FAKE_DOCKER_MODE: ok
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker on PATH
+        run: |
+          rm -rf /tmp/fake-docker && mkdir -p /tmp/fake-docker/bin
+          cat > /tmp/fake-docker/bin/docker <<'EOF'
+          #!/usr/bin/env bash
+          d=/tmp/fake-docker
+          if [ "$1" = buildx ] && [ "$2" = create ]; then echo "$*" >> "$d/create"; exit 0; fi
+          if [ "$1" = buildx ] && [ "$2" = use ]; then exit 0; fi
+          if [ "$1" = buildx ] && [ "$2" = build ]; then
+            n=$(cat "$d/count" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$d/count"
+            : > "$d/args"; for a in "$@"; do printf '%s\n' "$a" >> "$d/args"; done
+            echo "#1 [internal] load build definition"; exit 0
+          fi
+          echo "unexpected docker invocation: $*" >&2
+          exit 2
+          EOF
+          chmod +x /tmp/fake-docker/bin/docker
+          echo "/tmp/fake-docker/bin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: |
+            registry.example.com/one:1
+
+            registry.example.com/two:2
+          file: docker/Custom.Dockerfile
+          target: runtime
+          push: 'false'
+          cache-from: |
+            type=registry,ref=registry.example.com/cache:a
+          cache-to: |
+            type=inline
+      - name: Assert output and docker args
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+        run: |
+          echo "image: $IMAGE"
+          ARGS="$(paste -sd' ' /tmp/fake-docker/args)"
+          echo "args: $ARGS"
+          fail=0
+          [ "$IMAGE" = "registry.example.com/one:1" ] || { echo "FAIL: image output"; fail=1; }
+          for want in "--tag registry.example.com/one:1" "--tag registry.example.com/two:2" \
+                      "--file docker/Custom.Dockerfile" "--target runtime" \
+                      "--cache-from type=registry,ref=registry.example.com/cache:a" \
+                      "--cache-to type=inline"; do
+            echo "$ARGS" | grep -qF -- "$want" || { echo "FAIL: missing '$want'"; fail=1; }
+          done
+          grep -qxF -- "--push" /tmp/fake-docker/args && { echo "FAIL: --push present with push=false"; fail=1; }
+          [ "$(grep -cxF -- "--tag" /tmp/fake-docker/args)" = "2" ] || { echo "FAIL: expected 2 tags"; fail=1; }
+          [ "$(tail -n1 /tmp/fake-docker/args)" = "." ] || { echo "FAIL: default context '.' not last arg"; fail=1; }
+          [ "$fail" = 0 ] || exit 1
+          echo "PASS"

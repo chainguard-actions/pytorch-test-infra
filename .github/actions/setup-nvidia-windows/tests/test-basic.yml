@@ -1,0 +1,67 @@
+name: Test basic usage (fake cmd shell on Linux)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake cmd and nvidia-smi on PATH
+        run: |
+          mkdir -p /tmp/fakebin
+          rm -f /tmp/cmd-invocations.log /tmp/nvidia-smi.log
+          cat > /tmp/fakebin/cmd <<'EOF'
+          #!/bin/sh
+          # Fake Windows cmd: act invokes `cmd /D /E:ON /V:OFF /S /C "CALL <script>"`.
+          last=""
+          for a in "$@"; do last="$a"; done
+          script="${last#CALL }"
+          script="$(echo "$script" | tr -d '"')"
+          echo "=== cmd args: $* ===" >> /tmp/cmd-invocations.log
+          if [ -f "$script" ]; then
+            cat "$script" >> /tmp/cmd-invocations.log
+            echo "" >> /tmp/cmd-invocations.log
+            if grep -q 'nvidia-smi' "$script"; then
+              nvidia-smi
+            fi
+          else
+            echo "script not found: $script" >> /tmp/cmd-invocations.log
+          fi
+          exit 0
+          EOF
+          cat > /tmp/fakebin/nvidia-smi <<'EOF'
+          #!/bin/sh
+          echo "nvidia-smi called" >> /tmp/nvidia-smi.log
+          echo "NVIDIA-SMI 999.99 Driver Version: 999.99"
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/cmd /tmp/fakebin/nvidia-smi
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert action outcome
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert driver update script was invoked
+        run: |
+          cat /tmp/cmd-invocations.log || true
+          if ! grep -q 'scripts\\driver_update.bat' /tmp/cmd-invocations.log; then
+            echo "FAIL: driver_update.bat not invoked"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert nvidia-smi verification ran
+        run: |
+          cat /tmp/nvidia-smi.log || true
+          if ! grep -q 'nvidia-smi called' /tmp/nvidia-smi.log; then
+            echo "FAIL: nvidia-smi was not called"
+            exit 1
+          fi
+          echo "PASS"

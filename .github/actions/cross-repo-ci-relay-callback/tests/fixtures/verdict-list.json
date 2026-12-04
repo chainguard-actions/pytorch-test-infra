@@ -1,0 +1,25 @@
+[
+  {
+    "delivery_id": "0123456789abcdef0123456789abcdef01234567",
+    "workflow_name": "Downstream CI",
+    "job_name": "build-npu",
+    "check_run_id": 123456789,
+    "triage_verdict": {
+      "schema_version": 1,
+      "category": "upstream",
+      "confidence": "high",
+      "summary": "aten::foo lost its out= overload"
+    }
+  },
+  {
+    "delivery_id": "0123456789abcdef0123456789abcdef01234567",
+    "workflow_name": "Downstream CI",
+    "job_name": "build-cpu",
+    "triage_verdict": {
+      "schema_version": 1,
+      "category": "flake",
+      "confidence": "low",
+      "summary": "network timeout"
+    }
+  }
+]

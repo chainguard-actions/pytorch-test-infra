@@ -1,0 +1,43 @@
+name: Test default (wait for ssh sessions, none active)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker and who (never touch the real docker daemon)
+        run: |
+          BIN="$RUNNER_TEMP/fakebin"
+          mkdir -p "$BIN"
+          LOG="$RUNNER_TEMP/calls.log"
+          : > "$LOG"
+          cat > "$BIN/docker" <<EOF
+          #!/bin/sh
+          echo "docker \$*" >> "$LOG"
+          exit 0
+          EOF
+          cat > "$BIN/who" <<EOF
+          #!/bin/sh
+          echo "who called" >> "$LOG"
+          exit 0
+          EOF
+          chmod +x "$BIN/docker" "$BIN/who"
+          echo "$BIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert ssh check ran and cleanup ran
+        run: |
+          LOG="$RUNNER_TEMP/calls.log"
+          echo "--- calls ---"; cat "$LOG"
+          n=$(grep -c "who called" "$LOG" || true)
+          if [ "$n" != "1" ]; then
+            echo "FAIL: expected who to be called exactly once (no sessions), got $n"; exit 1
+          fi
+          if ! grep -q "^docker ps -q$" "$LOG"; then
+            echo "FAIL: docker ps -q not called"; exit 1
+          fi
+          if ! grep -q "^docker system prune -af$" "$LOG"; then
+            echo "FAIL: docker system prune -af not called"; exit 1
+          fi
+          echo "PASS"

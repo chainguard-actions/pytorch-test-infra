@@ -1,0 +1,95 @@
+name: Test valid metrics file is parsed and uploaded
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure jq is available
+        run: |
+          if ! command -v jq >/dev/null 2>&1; then
+            if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
+            $SUDO apt-get update && $SUDO apt-get install -y jq
+          fi
+          jq --version
+      - name: Install fake aws CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/aws" <<'EOF'
+          #!/bin/bash
+          echo "$@" >> /tmp/aws-calls.log
+          if [ "$1" = "s3" ] && [ "$2" = "cp" ]; then cp "$3" /tmp/aws-uploaded.json; fi
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f /tmp/aws-calls.log /tmp/aws-uploaded.json /tmp/claude_usage.json
+      - name: Create metrics file
+        run: |
+          cat > "$RUNNER_TEMP/claude-output.json" <<'EOF'
+          [
+            {"type": "system", "subtype": "init"},
+            {"type": "assistant", "message": {"content": "hi"}},
+            {
+              "type": "result",
+              "duration_ms": 12345,
+              "num_turns": 7,
+              "total_cost_usd": 0.5,
+              "result": "some long text",
+              "usage": {
+                "input_tokens": 100,
+                "output_tokens": 200,
+                "cache_read_input_tokens": 300,
+                "cache_creation_input_tokens": 400
+              },
+              "modelUsage": {"claude-sonnet-4": {"inputTokens": 100}}
+            }
+          ]
+          EOF
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/claude-output.json
+          s3-bucket: my-test-bucket
+          s3-prefix: my-prefix
+      - name: Assert payload contents
+        run: |
+          echo "payload:"; cat /tmp/claude_usage.json || { echo "FAIL: payload not written"; exit 1; }
+          P=/tmp/claude_usage.json
+          check() {
+            local actual
+            actual="$(jq -r "$1" "$P")"
+            echo "$1 = $actual"
+            if [ "$actual" != "$2" ]; then echo "FAIL: expected '$2'"; exit 1; fi
+          }
+          check '.duration_ms' 12345
+          check '.num_turns' 7
+          check '.total_cost_usd' 0.5
+          check '.input_tokens' 100
+          check '.output_tokens' 200
+          check '.cache_read_input_tokens' 300
+          check '.cache_creation_input_tokens' 400
+          check '.model' 'claude-sonnet-4'
+          check '.pr_number' 0
+          check '.event_name' 'workflow_dispatch'
+          check '.result' 'null'
+          check '.run_id | type' 'number'
+          check '.run_attempt | type' 'number'
+          check '.repo | type' 'string'
+          check '.actor | type' 'string'
+          TS="$(jq -r '.timestamp' "$P")"
+          if ! echo "$TS" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.000$'; then
+            echo "FAIL: bad timestamp '$TS'"; exit 1
+          fi
+          echo "PASS"
+      - name: Assert upload invoked with correct destination
+        run: |
+          cat /tmp/aws-calls.log || { echo "FAIL: aws not invoked"; exit 1; }
+          if ! grep -qE '^s3 cp /tmp/claude_usage.json s3://my-test-bucket/my-prefix/.+/[0-9]+_[0-9]+\.json$' /tmp/aws-calls.log; then
+            echo "FAIL: unexpected aws invocation"; exit 1
+          fi
+          if ! cmp -s /tmp/aws-uploaded.json /tmp/claude_usage.json; then
+            echo "FAIL: uploaded file differs from payload"; exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,33 @@
+name: Test TD scorer requirements are installed
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+      - name: Assert every requirement in tools/torchci/requirements.txt is installed
+        run: |
+          python - <<'EOF'
+          import re, sys
+          from importlib import metadata
+          missing = []
+          for line in open("tools/torchci/requirements.txt"):
+              line = line.split("#", 1)[0].strip()
+              if not line or line.startswith("-"):
+                  continue
+              name = re.split(r"[\s<>=!~;\[@]", line, 1)[0]
+              if not name:
+                  continue
+              try:
+                  v = metadata.version(name)
+                  print(f"{name}: {v}")
+              except metadata.PackageNotFoundError:
+                  missing.append(name)
+          if missing:
+              print("FAIL: missing packages:", missing)
+              sys.exit(1)
+          print("PASS: all requirements installed")
+          EOF

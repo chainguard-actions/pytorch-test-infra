@@ -1,0 +1,69 @@
+name: Test nightly cut from a non-default branch
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up local bare remote with release branch
+        run: |
+          set -e
+          REMOTE=/tmp/nightly-remote-rel.git
+          rm -rf "$REMOTE" /tmp/seed-rel
+          git init --bare "$REMOTE"
+          git init /tmp/seed-rel
+          cd /tmp/seed-rel
+          git config user.email "test@example.com"
+          git config user.name "Test User"
+          git checkout -b main
+          echo base > file.txt
+          git add file.txt
+          git commit -m "base"
+          git checkout -b nightly
+          echo nightly > nightly.txt
+          git add nightly.txt
+          git commit -m "old nightly"
+          git checkout main
+          git checkout -b release/2.0
+          echo release > release.txt
+          git add release.txt
+          git commit -m "release work"
+          git checkout main
+          echo mainonly > mainonly.txt
+          git add mainonly.txt
+          git commit -m "main only"
+          git push "$REMOTE" main nightly release/2.0
+          echo "OLD_NIGHTLY=$(git rev-parse nightly)" >> "$GITHUB_ENV"
+          echo "REL_SHA=$(git rev-parse release/2.0)" >> "$GITHUB_ENV"
+          echo "REL_TREE=$(git rev-parse 'release/2.0^{tree}')" >> "$GITHUB_ENV"
+          echo "REMOTE=$REMOTE" >> "$GITHUB_ENV"
+          git config --global url."$REMOTE".insteadOf "https://github.com/example-org/release-repo"
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+          repository: example-org/release-repo
+          ref: release/2.0
+          path: rel-checkout
+      - name: Assert nightly now mirrors the release branch tree
+        run: |
+          NEW=$(git --git-dir="$REMOTE" rev-parse nightly)
+          PARENT=$(git --git-dir="$REMOTE" rev-parse "nightly^1")
+          TREE=$(git --git-dir="$REMOTE" rev-parse "nightly^{tree}")
+          MSG=$(git --git-dir="$REMOTE" log -1 --format=%s nightly)
+          echo "new: $NEW parent: $PARENT tree: $TREE msg: $MSG"
+          if [ "$PARENT" != "$OLD_NIGHTLY" ]; then
+            echo "FAIL: parent should be old nightly"; exit 1
+          fi
+          if [ "$TREE" != "$REL_TREE" ]; then
+            echo "FAIL: tree should match release/2.0"; exit 1
+          fi
+          case "$MSG" in
+            *"nightly release (${REL_SHA})"*) ;;
+            *) echo "FAIL: message should reference release sha"; exit 1 ;;
+          esac
+          if [ ! -f "$GITHUB_WORKSPACE/rel-checkout/release.txt" ] || [ -f "$GITHUB_WORKSPACE/rel-checkout/mainonly.txt" ]; then
+            echo "FAIL: checkout does not reflect release branch"; exit 1
+          fi
+          echo "PASS"

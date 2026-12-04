@@ -1,0 +1,54 @@
+name: Test setup-windows with a cuda version
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install Windows tool shims (powershell, cygpath, curl) for Linux runner
+        run: |
+          set -euo pipefail
+          SHIM_DIR="$RUNNER_TEMP/win-shims"
+          mkdir -p "$SHIM_DIR"
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+          cat > "$SHIM_DIR/powershell" <<'EOF'
+          #!/bin/sh
+          exit 0
+          EOF
+          cp "$SHIM_DIR/powershell" "$SHIM_DIR/pwsh"
+          cat > "$SHIM_DIR/cygpath" <<'EOF'
+          #!/bin/sh
+          echo "$1"
+          EOF
+          cat > "$SHIM_DIR/curl" <<EOF
+          #!/bin/sh
+          case "\$*" in
+            *169.254.169.254*) echo "fake-ec2-metadata"; exit 0 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+          chmod +x "$SHIM_DIR"/*
+          echo "$SHIM_DIR" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: "12.4"
+      - name: Assert setup completed
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: action did not succeed"; exit 1; fi
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          if [ -z "$RUNNER_ARTIFACT_DIR" ] || [ ! -d "$RUNNER_ARTIFACT_DIR" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR not set or missing"; exit 1
+          fi
+          if [ -z "$RUNNER_TEST_RESULTS_DIR" ] || [ ! -d "$RUNNER_TEST_RESULTS_DIR" ]; then
+            echo "FAIL: RUNNER_TEST_RESULTS_DIR not set or missing"; exit 1
+          fi
+          if [ "$(git config --global --get core.longpaths)" != "true" ]; then
+            echo "FAIL: core.longpaths not set"; exit 1
+          fi
+          echo "PASS"

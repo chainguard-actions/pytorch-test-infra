@@ -1,0 +1,124 @@
+name: Test setup-linux on a host (non-container) runner
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install mock binaries (curl metadata, aws, docker, sudo, lspci, systemctl)
+        run: |
+          set -eu
+          MOCK="$RUNNER_TEMP/mockbin"
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          mkdir -p "$MOCK"
+          : > "$LOG"
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+
+          cat > "$MOCK/curl" <<EOF
+          #!/bin/sh
+          case "\$*" in
+            *169.254.169.254*) echo "curl-metadata \$*" >> "$LOG"; exit 22 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+
+          cat > "$MOCK/aws" <<EOF
+          #!/bin/sh
+          echo "aws \$*" >> "$LOG"
+          case "\$1 \$2" in
+            "sts get-caller-identity")
+              printf '{\n    "UserId": "AIDATEST",\n    "Account": "123456789012",\n    "Arn": "arn:aws:iam::123456789012:user/test"\n}\n'
+              ;;
+            "ecr get-login-password") echo "fake-ecr-password" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/sh
+          echo "docker \$*" >> "$LOG"
+          if [ "\$1" = "login" ]; then
+            pw="\$(cat)"
+            echo "docker-login-password \$pw" >> "$LOG"
+          fi
+          exit 0
+          EOF
+
+          cat > "$MOCK/sudo" <<EOF
+          #!/bin/sh
+          echo "sudo \$*" >> "$LOG"
+          exec "\$@"
+          EOF
+
+          cat > "$MOCK/lspci" <<EOF
+          #!/bin/sh
+          echo "lspci \$*" >> "$LOG"
+          echo "00:00.0 Host bridge: Intel Corporation 440FX"
+          EOF
+
+          cat > "$MOCK/systemctl" <<EOF
+          #!/bin/sh
+          echo "systemctl \$*" >> "$LOG"
+          exit 0
+          EOF
+
+          chmod +x "$MOCK"/*
+          echo "$MOCK" >> "$GITHUB_PATH"
+
+      - name: Ensure not detected as a container runner
+        run: |
+          rm -f /.inarc /.incontainer 2>/dev/null || sudo rm -f /.inarc /.incontainer || true
+          if [ -f /.inarc ] || [ -f /.incontainer ]; then
+            echo "FAIL: could not remove container marker files"
+            exit 1
+          fi
+
+      - id: action
+        uses: .
+
+      - name: Assert ECR login performed with mocked account
+        run: |
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          cat "$LOG"
+          grep -q "aws sts get-caller-identity" "$LOG" || { echo "FAIL: sts not called"; exit 1; }
+          grep -q "aws ecr get-login-password --region us-east-1" "$LOG" || { echo "FAIL: ecr get-login-password not called"; exit 1; }
+          grep -q "docker login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com" "$LOG" || { echo "FAIL: docker login not called with expected registry"; exit 1; }
+          grep -q "docker-login-password fake-ecr-password" "$LOG" || { echo "FAIL: password not piped to docker login"; exit 1; }
+          echo "PASS"
+
+      - name: Assert host-only steps ran (nvidia check, docker cleanup)
+        run: |
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          grep -q "^lspci" "$LOG" || { echo "FAIL: lspci not invoked (nvidia check skipped)"; exit 1; }
+          grep -q "docker system prune -af" "$LOG" || { echo "FAIL: docker prune not invoked"; exit 1; }
+          echo "PASS"
+
+      - name: Assert environment variables and directories
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          echo "RUNNER_DOCS_DIR=$RUNNER_DOCS_DIR"
+          [ "$RUNNER_ARTIFACT_DIR" = "$RUNNER_TEMP/artifacts" ] || { echo "FAIL: RUNNER_ARTIFACT_DIR"; exit 1; }
+          [ "$RUNNER_TEST_RESULTS_DIR" = "$RUNNER_TEMP/test-results" ] || { echo "FAIL: RUNNER_TEST_RESULTS_DIR"; exit 1; }
+          [ "$RUNNER_DOCS_DIR" = "$RUNNER_TEMP/docs" ] || { echo "FAIL: RUNNER_DOCS_DIR"; exit 1; }
+          for d in "$RUNNER_ARTIFACT_DIR" "$RUNNER_TEST_RESULTS_DIR" "$RUNNER_DOCS_DIR"; do
+            [ -d "$d" ] || { echo "FAIL: $d missing"; exit 1; }
+          done
+          if [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG unexpectedly set: $GPU_FLAG"
+            exit 1
+          fi
+          echo "PASS"
+
+      - name: Assert github env file preserved
+        run: |
+          F="$RUNNER_TEMP/github_env_${GITHUB_RUN_ID}"
+          [ -f "$F" ] || { echo "FAIL: $F missing"; exit 1; }
+          grep -q '^GITHUB' "$F" || { echo "FAIL: no GITHUB vars"; exit 1; }
+          grep -q '^CI' "$F" || { echo "FAIL: no CI vars"; exit 1; }
+          grep -q '^RUNNER' "$F" || { echo "FAIL: no RUNNER vars"; exit 1; }
+          echo "PASS"

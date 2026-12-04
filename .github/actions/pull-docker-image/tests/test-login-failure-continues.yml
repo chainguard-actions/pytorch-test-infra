@@ -1,0 +1,29 @@
+name: Test login failure is tolerated and pull still happens
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws/docker
+        run: |
+          bash "$GITHUB_WORKSPACE/tests/fixtures/setup-fake-docker.sh"
+          touch /tmp/fake-docker/aws-fail
+      - id: action
+        uses: .
+        with:
+          docker-image: example.com/public/image:2.0
+      - name: Assert login retried and pull still performed
+        run: |
+          cat /tmp/fake-docker/calls.log
+          LOG=/tmp/fake-docker/calls.log
+          N=$(grep -c "^aws ecr get-login-password" "$LOG" || true)
+          echo "aws login attempts: $N"
+          if [ "$N" != "3" ]; then
+            echo "FAIL: expected 3 login attempts"; exit 1
+          fi
+          if ! grep -q "^docker pull example.com/public/image:2.0$" "$LOG"; then
+            echo "FAIL: expected pull despite login failure"; exit 1
+          fi
+          echo "PASS"

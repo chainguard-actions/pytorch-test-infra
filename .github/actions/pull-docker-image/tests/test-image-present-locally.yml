@@ -1,0 +1,27 @@
+name: Test image already present locally (no pull)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws/docker
+        run: |
+          bash "$GITHUB_WORKSPACE/tests/fixtures/setup-fake-docker.sh"
+          touch /tmp/fake-docker/image-present
+      - id: action
+        uses: .
+        with:
+          docker-image: example.com/my/image:1.0
+      - name: Assert no pull performed
+        run: |
+          cat /tmp/fake-docker/calls.log
+          LOG=/tmp/fake-docker/calls.log
+          if ! grep -q "^docker inspect --type=image example.com/my/image:1.0$" "$LOG"; then
+            echo "FAIL: expected local inspect"; exit 1
+          fi
+          if grep -q "^docker pull" "$LOG"; then
+            echo "FAIL: pull should not happen when image exists locally"; exit 1
+          fi
+          echo "PASS"

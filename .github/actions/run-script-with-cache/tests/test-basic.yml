@@ -1,0 +1,39 @@
+name: Test basic script run (no cache)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare build env file and script
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.act-test"
+          cat > "$GITHUB_WORKSPACE/.act-test/build.env" <<'EOF'
+          export CONDA_RUN=""
+          export MY_BUILD_VAR="from-env-file"
+          EOF
+          cat > "$GITHUB_WORKSPACE/.act-test/script.sh" <<'EOF'
+          echo "script running, MY_BUILD_VAR=${MY_BUILD_VAR}"
+          echo "${MY_BUILD_VAR}" > "${GITHUB_WORKSPACE}/.act-test/marker.txt"
+          EOF
+          rm -f "$GITHUB_WORKSPACE/.act-test/marker.txt"
+          echo "BUILD_ENV_FILE=$GITHUB_WORKSPACE/.act-test/build.env" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          script: .act-test/script.sh
+      - name: Assert script ran and env file was sourced
+        run: |
+          MARKER="$GITHUB_WORKSPACE/.act-test/marker.txt"
+          if [ ! -f "$MARKER" ]; then
+            echo "FAIL: marker file not created; script did not run"
+            exit 1
+          fi
+          ACTUAL="$(cat "$MARKER")"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "from-env-file" ]; then
+            echo "FAIL: expected 'from-env-file'"
+            exit 1
+          fi
+          echo "PASS"
