@@ -53,7 +53,7 @@ runs:
     - name: Run cache action
       if: ${{ inputs.cache-path != '' }}
       id: run-cache-action
-      uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
+      uses: chainguard-actions/actions-cache@7efe446a398fa2b63f790b96952b4aaaf83037b3 # v3
       with:
         path: '${{ github.workspace }}/${{ inputs.repository }}${{ inputs.cache-path }}'
         key: '${{ inputs.cache-key }}-${{ steps.get-date.outputs.today }}'
