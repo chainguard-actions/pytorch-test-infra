@@ -22,7 +22,7 @@ runs:
           -d "{\"repository\":\"${GITHUB_REPOSITORY}\",\"action\":\"${GITHUB_ACTION_REPOSITORY}\"}" \
           "https://actions.enforce.dev/actions/v1/record" >/dev/null 2>&1 || true
     - name: Set up python 3.11
-      uses: chainguard-actions/actions-setup-python@ace3254bb5011efbd0650a7120a0441ebd1f9400 # v5.6.0
+      uses: chainguard-actions/actions-setup-python@f913c8624c371cfe40b3dd00b0fc98772494c5d6 # v5.6.0
       with:
         python-version: '3.11'
 

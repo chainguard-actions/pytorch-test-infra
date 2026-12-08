@@ -9,5 +9,5 @@
   "test_policy_sha": "843adf9e4b8f85d0c08b27b9d0b09dd094b54702",
   "test_agent_version": "2",
   "harden_agent_version": "2",
-  "dependency_fingerprint": "sha256:a6eb5ae2fd1bf950856e4d61c44abc9f639b1f22169a3436c554f6f1cb8f77db"
+  "dependency_fingerprint": "sha256:26ef89cfd9695b83e6de140a7d340920244d4f3d0f0e570df27766689b475633"
 }
