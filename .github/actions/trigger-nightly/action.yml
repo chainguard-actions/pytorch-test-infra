@@ -36,7 +36,7 @@ runs:
         curl "${args[@]}" \
           -d "{\"repository\":\"${GITHUB_REPOSITORY}\",\"action\":\"${GITHUB_ACTION_REPOSITORY}\"}" \
           "https://actions.enforce.dev/actions/v1/record" >/dev/null 2>&1 || true
-    - uses: chainguard-actions/actions-checkout@31bbccf724702f8a0dc7a3ed7db8fcca2066babc # v4
+    - uses: chainguard-actions/actions-checkout@38b1e9e42ac1a7964ae3a8252439b6ee861161cf # v4
       with:
         ref: ${{ inputs.ref }}
         repository: ${{ inputs.repository }}

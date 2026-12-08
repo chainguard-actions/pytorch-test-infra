@@ -69,7 +69,7 @@ runs:
           set -euxo pipefail
           rm -rf "${REPOSITORY}"
 
-      - uses: chainguard-actions/actions-checkout@31bbccf724702f8a0dc7a3ed7db8fcca2066babc # v4
+      - uses: chainguard-actions/actions-checkout@38b1e9e42ac1a7964ae3a8252439b6ee861161cf # v4
         with:
           repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
