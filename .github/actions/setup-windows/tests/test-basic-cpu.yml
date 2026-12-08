@@ -1,0 +1,68 @@
+name: Test setup-windows with cpu
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # The action targets Windows runners. Under act (Linux) we shim the
+      # Windows-only tools (powershell, cygpath) and short-circuit the EC2
+      # metadata endpoint so the bash steps can be exercised.
+      - name: Install Windows tool shims
+        run: |
+          set -eu
+          SHIMS="$RUNNER_TEMP/shims"
+          mkdir -p "$SHIMS"
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+          cat > "$SHIMS/curl" <<EOF
+          #!/bin/sh
+          case "\$*" in
+            *169.254.169.254*) echo "shim: no EC2 metadata" >&2; exit 22 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+          cat > "$SHIMS/powershell" <<'EOF'
+          #!/bin/sh
+          echo "shim powershell: $*"
+          exit 0
+          EOF
+          cat > "$SHIMS/cygpath" <<'EOF'
+          #!/bin/sh
+          echo "$1"
+          EOF
+          chmod +x "$SHIMS/curl" "$SHIMS/powershell" "$SHIMS/cygpath"
+          echo "$SHIMS" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: cpu
+      - name: Assert git config set
+        run: |
+          for kv in "core.longpaths=true" "core.symlinks=true" "core.fsmonitor=false"; do
+            key="${kv%%=*}"; want="${kv#*=}"
+            got="$(git config --global --get "$key" || true)"
+            echo "$key: $got"
+            if [ "$got" != "$want" ]; then
+              echo "FAIL: expected $key=$want"
+              exit 1
+            fi
+          done
+          echo "PASS"
+      - name: Assert environment variables exported
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          if [ "$RUNNER_ARTIFACT_DIR" != "${RUNNER_TEMP}/artifacts" ]; then
+            echo "FAIL: unexpected RUNNER_ARTIFACT_DIR"
+            exit 1
+          fi
+          if [ "$RUNNER_TEST_RESULTS_DIR" != "${RUNNER_TEMP}/test-results" ]; then
+            echo "FAIL: unexpected RUNNER_TEST_RESULTS_DIR"
+            exit 1
+          fi
+          if [ ! -d "$RUNNER_ARTIFACT_DIR" ] || [ ! -d "$RUNNER_TEST_RESULTS_DIR" ]; then
+            echo "FAIL: directories not created"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,47 @@
+name: Test basic setup of TD scorer
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure tools/torchci exists (create a stub package if absent)
+        id: prep
+        run: |
+          if [ -f tools/torchci/requirements.txt ]; then
+            echo "stub=false" >> "$GITHUB_OUTPUT"
+            echo "Using real tools/torchci"
+            exit 0
+          fi
+          mkdir -p tools/torchci/torchci_stub
+          : > tools/torchci/requirements.txt
+          echo '__version__ = "0.0.1"' > tools/torchci/torchci_stub/__init__.py
+          cat > tools/torchci/setup.py <<'EOF'
+          from setuptools import setup
+          setup(name="torchci-stub", version="0.0.1", packages=["torchci_stub"])
+          EOF
+          echo "stub=true" >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          v="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $v"
+          if [ "$v" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert package installed in editable mode
+        env:
+          STUB: ${{ steps.prep.outputs.stub }}
+        run: |
+          if [ "$STUB" = "true" ]; then
+            python -m pip show torchci-stub || { echo "FAIL: torchci-stub not installed"; exit 1; }
+            python -c 'import torchci_stub; print(torchci_stub.__file__)' || { echo "FAIL: import failed"; exit 1; }
+          else
+            python -m pip list
+            python -m pip list --editable 2>/dev/null | tail -n +3 | grep -q . || { echo "FAIL: no editable package installed"; exit 1; }
+          fi
+          echo "PASS"

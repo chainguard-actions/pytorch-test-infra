@@ -1,0 +1,35 @@
+name: Test extra-delete-dir input is accepted
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake powershell (no-op)
+        run: |
+          mkdir -p /tmp/fakebin /tmp/extra-dir
+          touch /tmp/extra-dir/file.txt
+          printf '#!/bin/bash\necho "fake powershell: $*" >> /tmp/ps-calls.log\nexit 0\n' > /tmp/fakebin/powershell
+          chmod +x /tmp/fakebin/powershell
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          extra-delete-dir: /tmp/extra-dir
+      - name: Assert action succeeded and invoked powershell
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat /tmp/ps-calls.log || true
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          n=$(wc -l < /tmp/ps-calls.log)
+          if [ "$n" -lt 2 ]; then
+            echo "FAIL: expected >=2 powershell calls, got $n"
+            exit 1
+          fi
+          echo "PASS"

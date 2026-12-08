@@ -1,0 +1,50 @@
+name: Test both teardown steps run (powershell shim)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake powershell that captures scripts
+        run: |
+          mkdir -p /tmp/fakebin /tmp/ps-log
+          cat > /tmp/fakebin/powershell <<'EOF'
+          #!/bin/bash
+          LOG=/tmp/ps-log
+          n=$(ls "$LOG" | wc -l)
+          echo "$*" > "$LOG/args-$n.txt"
+          for a in "$@"; do
+            for tok in $a; do
+              p="${tok//\'/}"
+              p="${p//\"/}"
+              if [ -f "$p" ]; then
+                cp "$p" "$LOG/script-$n.ps1"
+              fi
+            done
+          done
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/powershell
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert both powershell steps were invoked with expected scripts
+        run: |
+          ls -la /tmp/ps-log
+          for f in /tmp/ps-log/*; do echo "== $f"; cat "$f"; done
+          count=$(ls /tmp/ps-log/args-*.txt 2>/dev/null | wc -l)
+          echo "invocations: $count"
+          if [ "$count" -lt 2 ]; then
+            echo "FAIL: expected at least 2 powershell invocations"
+            exit 1
+          fi
+          if ! cat /tmp/ps-log/script-*.ps1 2>/dev/null | grep -q "Get-SSH-Users"; then
+            echo "FAIL: session-drain script not executed"
+            exit 1
+          fi
+          if ! cat /tmp/ps-log/script-*.ps1 2>/dev/null | grep -q "Stop-Process"; then
+            echo "FAIL: kill-sessions script not executed"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,40 @@
+name: Test linux export (no quotes)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide test-infra script path
+        run: |
+          rm -rf test-infra
+          if [ -f "$GITHUB_WORKSPACE/.github/scripts/export_matrix_variables.py" ]; then
+            ln -s "$GITHUB_WORKSPACE" test-infra
+          else
+            mkdir -p test-infra/.github/scripts
+            cp tests/fixtures/export_matrix_variables.py test-infra/.github/scripts/export_matrix_variables.py
+          fi
+          rm -f "${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+      - id: action
+        uses: .
+        with:
+          binary-matrix: '{"python_version": "3.10", "gpu_arch_type": "cpu"}'
+          target-os: linux
+      - name: Assert exported variables
+        run: |
+          F="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          if [ ! -f "$F" ]; then echo "FAIL: $F not created"; exit 1; fi
+          echo "--- content ---"; cat "$F"
+          if ! grep -qiE '^(MATRIX_)?python_version=3\.10$' "$F"; then
+            echo "FAIL: python_version=3.10 not found (unquoted)"; exit 1
+          fi
+          if ! grep -qiE '^(MATRIX_)?gpu_arch_type=cpu$' "$F"; then
+            echo "FAIL: gpu_arch_type=cpu not found (unquoted)"; exit 1
+          fi
+          echo "PASS"
+      - name: Assert matrix json written
+        run: |
+          cat "${RUNNER_TEMP}/matrix_to_export.json"
+          grep -q '"python_version": "3.10"' "${RUNNER_TEMP}/matrix_to_export.json" || { echo "FAIL"; exit 1; }
+          echo "PASS"

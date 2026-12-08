@@ -1,0 +1,45 @@
+name: Test custom S3 bucket and prefix
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI and metrics file
+        run: |
+          mkdir -p /tmp/fakebin /tmp/claude-test
+          rm -f /tmp/claude_usage.json /tmp/aws-args.txt /tmp/aws-uploaded.json
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-args.txt
+          if [ "$1" = "s3" ] && [ "$2" = "cp" ]; then
+            cp "$3" /tmp/aws-uploaded.json
+          fi
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/aws
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+          echo '[{"type":"result","duration_ms":1,"num_turns":2,"total_cost_usd":3}]' > /tmp/claude-test/metrics.json
+      - id: action
+        uses: .
+        with:
+          metrics-file: /tmp/claude-test/metrics.json
+          s3-bucket: my-test-bucket
+          s3-prefix: my/prefix
+      - name: Assert custom destination
+        run: |
+          ARGS="$(cat /tmp/aws-args.txt 2>/dev/null)"
+          echo "aws args: $ARGS"
+          case "$ARGS" in
+            "s3 cp /tmp/claude_usage.json s3://my-test-bucket/my/prefix/"*_*.json) echo "PASS: custom destination" ;;
+            *) echo "FAIL: unexpected aws args"; exit 1 ;;
+          esac
+          cat /tmp/aws-uploaded.json
+          MODEL="$(jq -r '.model' /tmp/aws-uploaded.json)"
+          TOK="$(jq -r '.input_tokens' /tmp/aws-uploaded.json)"
+          if [ "$MODEL" != "" ] || [ "$TOK" != "0" ]; then
+            echo "FAIL: missing fields should default (model='$MODEL', input_tokens='$TOK')"
+            exit 1
+          fi
+          echo "PASS"

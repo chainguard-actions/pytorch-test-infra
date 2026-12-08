@@ -1,0 +1,37 @@
+name: Test command mode
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker CLI
+        run: |
+          rm -rf /tmp/fake-docker /tmp/fakebin /tmp/cmd-ran.txt
+          mkdir -p /tmp/fakebin /tmp/fake-docker
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo success > /tmp/fake-docker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          command: echo "custom build ran" > /tmp/cmd-ran.txt && docker buildx build --tag my/custom:1 --push .
+          tags: ignored/tag:1
+          push: 'false'
+      - name: Assert command ran and image output is empty
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+        run: |
+          echo "image: '$IMAGE'"
+          [ -z "$IMAGE" ] || { echo "FAIL: image output should be empty in command mode"; exit 1; }
+          [ -f /tmp/cmd-ran.txt ] || { echo "FAIL: command did not run"; exit 1; }
+          cat /tmp/cmd-ran.txt
+          grep -q "custom build ran" /tmp/cmd-ran.txt || { echo "FAIL: unexpected content"; exit 1; }
+          cat /tmp/fake-docker/calls.log
+          grep -q "buildx create --name remote-buildkit" /tmp/fake-docker/calls.log || { echo "FAIL: builder not registered"; exit 1; }
+          ARGS="$(tr '\n' ' ' < /tmp/fake-docker/build-1.args)"
+          echo "args: $ARGS"
+          [ "$ARGS" = "--tag my/custom:1 --push . " ] || { echo "FAIL: command's own args not used verbatim"; exit 1; }
+          echo "PASS"

@@ -1,0 +1,40 @@
+name: Test default with no ssh sessions
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock docker and who
+        run: |
+          set -eu
+          MOCK=/tmp/mockbin
+          mkdir -p "$MOCK"
+          rm -f /tmp/docker-calls.log /tmp/who-calls.log
+          cat > "$MOCK/docker" <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/docker-calls.log
+          exit 0
+          EOF
+          cat > "$MOCK/who" <<'EOF'
+          #!/bin/sh
+          echo "called" >> /tmp/who-calls.log
+          EOF
+          chmod +x "$MOCK/docker" "$MOCK/who"
+          echo "$MOCK" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        timeout-minutes: 5
+      - name: Assert who checked once and docker cleanup ran
+        run: |
+          echo "docker calls:"; cat /tmp/docker-calls.log || true
+          COUNT=$(wc -l < /tmp/who-calls.log 2>/dev/null || echo 0)
+          echo "who calls: $COUNT"
+          if [ "$COUNT" -ne 1 ]; then
+            echo "FAIL: expected who to be called exactly once"
+            exit 1
+          fi
+          grep -qx "ps -q" /tmp/docker-calls.log || { echo "FAIL: docker ps -q not called"; exit 1; }
+          grep -qx "system prune -af" /tmp/docker-calls.log || { echo "FAIL: docker system prune -af not called"; exit 1; }
+          echo "PASS"

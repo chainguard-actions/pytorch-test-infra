@@ -1,0 +1,71 @@
+name: Test free-threaded python 3.15t
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      REPOSITORY: actions/checkout
+      REF: v4.2.2
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake conda (records invocations)
+        run: |
+          set -eu
+          cat > /tmp/conda <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/fake-conda-calls.log
+          case "$1" in
+            info) echo "     base environment : /opt/fake-conda  (writable)" ;;
+            --version) echo "conda 24.7.1" ;;
+            run)
+              shift
+              while [ $# -gt 0 ]; do
+                case "$1" in
+                  --no-capture-output) shift ;;
+                  -p|--prefix|-n) shift 2 ;;
+                  *) break ;;
+                esac
+              done
+              if [ "$*" = "python -m pytorch_pkg_helpers" ]; then
+                echo "export FAKE_PKG_HELPERS=1"
+              fi
+              ;;
+          esac
+          exit 0
+          EOF
+          chmod +x /tmp/conda
+          rm -f /tmp/fake-conda-calls.log
+          if [ "$(id -u)" = "0" ]; then
+            cp /tmp/conda /usr/local/bin/conda
+          else
+            sudo cp /tmp/conda /usr/local/bin/conda
+          fi
+          mkdir -p /tmp/fake-conda-bin && cp /tmp/conda /tmp/fake-conda-bin/conda
+          echo "/tmp/fake-conda-bin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: v4.2.2
+          submodules: 'false'
+          python-version: 3.15t
+          cuda-version: cu130
+          arch: x86_64
+      - name: Assert ARTIFACT_NAME
+        run: |
+          echo "ARTIFACT_NAME: ${ARTIFACT_NAME:-}"
+          if [ "${ARTIFACT_NAME:-}" != "actions_checkout_v4.2.2_3.15t_cu130_x86_64" ]; then
+            echo "FAIL: unexpected ARTIFACT_NAME"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert conda create uses freethreading from conda-forge
+        run: |
+          cat /tmp/fake-conda-calls.log
+          LINE="$(grep 'conda_environment_' /tmp/fake-conda-calls.log | grep '^create' || true)"
+          echo "create line: $LINE"
+          echo "$LINE" | grep -q 'python=3.15 ' || { echo "FAIL: python=3.15 missing"; exit 1; }
+          echo "$LINE" | grep -q 'python-freethreading -c conda-forge' || { echo "FAIL: freethreading/conda-forge missing"; exit 1; }
+          if echo "$LINE" | grep -q 'openssl='; then echo "FAIL: openssl pin should be cleared"; exit 1; fi
+          echo "PASS"

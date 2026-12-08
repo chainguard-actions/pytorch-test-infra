@@ -1,0 +1,43 @@
+name: Test with venv input
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create virtual environment
+        run: |
+          set -eux
+          if ! python3 -m venv "$RUNNER_TEMP/testvenv"; then
+            (sudo apt-get update && sudo apt-get install -y python3-venv) || (apt-get update && apt-get install -y python3-venv)
+            rm -rf "$RUNNER_TEMP/testvenv"
+            python3 -m venv "$RUNNER_TEMP/testvenv"
+          fi
+          test -f "$RUNNER_TEMP/testvenv/bin/activate"
+          echo "VENV_ACTIVATE=$RUNNER_TEMP/testvenv/bin/activate" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          venv: ${{ env.VENV_ACTIVATE }}
+      - name: Assert psutil installed into the venv
+        run: |
+          "$RUNNER_TEMP/testvenv/bin/python3" -c 'import psutil; print(psutil.__version__)' || {
+            echo "FAIL: psutil not installed in venv (venv not activated?)"
+            exit 1
+          }
+          echo "PASS"
+      - name: Assert runners-info output is valid JSON
+        env:
+          ACTUAL: ${{ steps.action.outputs.runners-info }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ -z "$ACTUAL" ]; then
+            echo "FAIL: runners-info is empty"
+            exit 1
+          fi
+          printf '%s' "$ACTUAL" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d, "empty JSON"' || {
+            echo "FAIL: runners-info is not valid non-empty JSON"
+            exit 1
+          }
+          echo "PASS"

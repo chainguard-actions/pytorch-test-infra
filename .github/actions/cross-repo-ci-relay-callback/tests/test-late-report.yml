@@ -1,0 +1,53 @@
+name: Test late report of triage verdicts
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local relay + OIDC endpoint
+        run: |
+          rm -rf /tmp/crcr && mkdir -p /tmp/crcr
+          nohup python3 tests/fixtures/mock_relay.py 18764 /tmp/crcr > /tmp/crcr/server.log 2>&1 &
+          for i in $(seq 1 50); do
+            curl -s --noproxy '*' http://127.0.0.1:18764/health && break
+            sleep 0.2
+          done
+          echo "ACTIONS_ID_TOKEN_REQUEST_URL=http://127.0.0.1:18764/token?api-version=2.0" >> "$GITHUB_ENV"
+          echo "ACTIONS_ID_TOKEN_REQUEST_TOKEN=mock-request-token" >> "$GITHUB_ENV"
+          echo "NO_PROXY=127.0.0.1,localhost" >> "$GITHUB_ENV"
+          echo "no_proxy=127.0.0.1,localhost" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          event-type: late-report
+          triage-verdict-list: >-
+            [{"delivery_id":"abc123","workflow_name":"CI","job_name":"build-npu","check_run_id":123456789,
+              "triage_verdict":{"schema_version":1,"category":"backend","confidence":"medium","summary":"x"}},
+             {"delivery_id":"abc123","workflow_name":"CI","job_name":"test-npu",
+              "triage_verdict":{"schema_version":1,"category":"flake","confidence":"low","summary":"y"}}]
+          callback-url: http://127.0.0.1:18764/github/callback
+      - name: Assert late report payload
+        run: |
+          python3 - <<'EOF'
+          import glob, json, sys
+          files = sorted(glob.glob('/tmp/crcr/req-*.json'))
+          if len(files) != 1:
+              print("FAIL: expected 1 request, got", files); sys.exit(1)
+          rec = json.load(open(files[0])); print(json.dumps(rec, indent=2))
+          b = rec["body"]
+          checks = [
+              (rec["auth"] == "Bearer mock-oidc-token-xyz", "auth"),
+              (b["event_type"] == "late-report", "event_type"),
+              (len(b["reports"]) == 2, "2 reports"),
+              (b["reports"][0]["job_name"] == "build-npu", "first job"),
+              (b["reports"][0]["check_run_id"] == 123456789, "check_run_id"),
+              (b["reports"][1]["triage_verdict"]["category"] == "flake", "second verdict"),
+              ("workflow" not in b, "no workflow block"),
+          ]
+          bad = [n for ok, n in checks if not ok]
+          if bad:
+              print("FAIL:", bad); sys.exit(1)
+          print("PASS")
+          EOF

@@ -1,0 +1,49 @@
+name: Test empty ssh-key falls back to HTTPS token auth
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: main
+          path: ssh-fallback-target
+          ssh-key: ''
+          ssh-known-hosts: |
+            example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+          persist-credentials: false
+      - name: Assert files checked out over HTTPS
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/ssh-fallback-target/action.yml" ]; then
+            echo "FAIL: action.yml not found"
+            exit 1
+          fi
+          URL="$(git -C "$GITHUB_WORKSPACE/ssh-fallback-target" remote get-url origin)"
+          echo "origin: $URL"
+          case "$URL" in
+            https://*) echo "PASS: HTTPS remote used" ;;
+            *) echo "FAIL: expected HTTPS remote"; exit 1 ;;
+          esac
+      - name: Assert no SSH command configured
+        run: |
+          SSHCMD="$(git -C "$GITHUB_WORKSPACE/ssh-fallback-target" config --local --get core.sshCommand || true)"
+          echo "core.sshCommand: '$SSHCMD'"
+          if [ -n "$SSHCMD" ]; then
+            echo "FAIL: core.sshCommand should not be set without an ssh-key"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert commit output
+        env:
+          COMMIT: ${{ steps.action.outputs.commit }}
+        run: |
+          echo "commit: $COMMIT"
+          if ! echo "$COMMIT" | grep -qE '^[0-9a-f]{40}$'; then
+            echo "FAIL: commit output is not a SHA"
+            exit 1
+          fi
+          echo "PASS"

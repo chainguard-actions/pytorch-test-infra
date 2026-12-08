@@ -1,0 +1,35 @@
+name: Test explicit upload-to-s3 false
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install stub check_s3.py helper
+        run: |
+          mkdir -p tools/clang-tidy-checks
+          cat > tools/clang-tidy-checks/check_s3.py <<'EOF'
+          import os, sys
+          log = os.path.join(os.environ.get("GITHUB_WORKSPACE", "."), "check_s3_calls.log")
+          with open(log, "a") as f:
+              f.write(" ".join(sys.argv[1:]) + "\n")
+          sys.exit(0)
+          EOF
+          rm -f clang-tidy clang-format check_s3_calls.log
+      - id: action
+        uses: .
+        with:
+          platform: macos-arm
+          version: "19.1.0"
+          upload-to-s3: "false"
+      - name: Assert keys use platform/version
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat check_s3_calls.log
+          [ "$OUTCOME" = "success" ] || { echo "FAIL: action did not succeed"; exit 1; }
+          grep -q -- "--s3-key macos-arm/19.1.0/clang-tidy" check_s3_calls.log || { echo "FAIL: clang-tidy key"; exit 1; }
+          grep -q -- "--s3-key macos-arm/19.1.0/clang-format" check_s3_calls.log || { echo "FAIL: clang-format key"; exit 1; }
+          echo "PASS"

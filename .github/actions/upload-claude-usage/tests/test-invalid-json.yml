@@ -1,0 +1,32 @@
+name: Test unparseable metrics file skips upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI and truncated metrics file
+        run: |
+          mkdir -p /tmp/fakebin /tmp/claude-test
+          rm -f /tmp/aws-args.txt
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-args.txt
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/aws
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+          printf '[{"type":"result","duration_ms":12' > /tmp/claude-test/truncated.json
+      - id: action
+        uses: .
+        with:
+          metrics-file: /tmp/claude-test/truncated.json
+      - name: Assert step succeeded and aws was not called
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: expected success"; exit 1; fi
+          if [ -f /tmp/aws-args.txt ]; then echo "FAIL: aws was called: $(cat /tmp/aws-args.txt)"; exit 1; fi
+          echo "PASS"

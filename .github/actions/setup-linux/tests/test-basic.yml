@@ -1,0 +1,132 @@
+name: Test basic setup (non-container runner, mocked EC2/AWS/docker)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock binaries (curl, aws, docker, sudo, systemctl, lspci)
+        run: |
+          set -eu
+          MOCK="$RUNNER_TEMP/mockbin"
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          mkdir -p "$MOCK"
+          : > "$LOG"
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+
+          cat > "$MOCK/curl" <<EOF
+          #!/bin/bash
+          echo "curl \$*" >> "$LOG"
+          case "\$*" in
+            *latest/api/token*) echo "fake-token"; exit 0 ;;
+            *meta-data/ami-id*) echo "ami-0123456789"; exit 0 ;;
+            *meta-data/instance-id*) echo "i-0abc"; exit 0 ;;
+            *meta-data/instance-type*) echo "t3.test"; exit 0 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+
+          cat > "$MOCK/aws" <<EOF
+          #!/bin/bash
+          echo "aws \$*" >> "$LOG"
+          case "\$1 \$2" in
+            "sts get-caller-identity")
+              printf '{\n    "UserId": "AIDATEST",\n    "Account": "123456789012",\n    "Arn": "arn:aws:iam::123456789012:user/test"\n}\n'
+              ;;
+            "ecr get-login-password")
+              echo "fake-ecr-password"
+              ;;
+          esac
+          exit 0
+          EOF
+
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/bash
+          echo "docker \$*" >> "$LOG"
+          if [ "\$1" = "login" ]; then
+            pw="\$(cat)"
+            echo "docker-login-password \$pw" >> "$LOG"
+            echo "Login Succeeded"
+          fi
+          exit 0
+          EOF
+
+          cat > "$MOCK/sudo" <<'EOF'
+          #!/bin/bash
+          exec "$@"
+          EOF
+
+          cat > "$MOCK/systemctl" <<EOF
+          #!/bin/bash
+          echo "systemctl \$*" >> "$LOG"
+          exit 0
+          EOF
+
+          cat > "$MOCK/lspci" <<'EOF'
+          #!/bin/bash
+          echo "00:00.0 Host bridge: Intel Corporation Test"
+          EOF
+
+          chmod +x "$MOCK"/*
+          echo "$MOCK" >> "$GITHUB_PATH"
+          rm -f /.inarc /.incontainer 2>/dev/null || true
+
+      - id: action
+        uses: .
+
+      - name: Assert env dirs exported and created
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          echo "RUNNER_DOCS_DIR=$RUNNER_DOCS_DIR"
+          for pair in "RUNNER_ARTIFACT_DIR:artifacts" "RUNNER_TEST_RESULTS_DIR:test-results" "RUNNER_DOCS_DIR:docs"; do
+            var="${pair%%:*}"; sub="${pair#*:}"
+            val="${!var}"
+            if [ "$val" != "${RUNNER_TEMP}/${sub}" ]; then
+              echo "FAIL: $var='$val', expected '${RUNNER_TEMP}/${sub}'"
+              exit 1
+            fi
+            if [ ! -d "$val" ]; then
+              echo "FAIL: directory $val does not exist"
+              exit 1
+            fi
+          done
+          echo "PASS"
+
+      - name: Assert github env file preserved
+        run: |
+          F="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          if [ ! -f "$F" ]; then
+            echo "FAIL: $F not found"
+            exit 1
+          fi
+          cat "$F" | cut -d= -f1 | sort -u
+          for prefix in GITHUB CI RUNNER; do
+            if ! grep -q "^${prefix}" "$F"; then
+              echo "FAIL: no ${prefix}* entries in $F"
+              exit 1
+            fi
+          done
+          echo "PASS"
+
+      - name: Assert ECR login and docker cleanup via mocks
+        run: |
+          LOG="$RUNNER_TEMP/mock-calls.log"
+          cat "$LOG"
+          grep -q "aws sts get-caller-identity" "$LOG" || { echo "FAIL: sts not called"; exit 1; }
+          grep -q "aws ecr get-login-password --region us-east-1" "$LOG" || { echo "FAIL: ecr get-login-password not called"; exit 1; }
+          grep -q "docker login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com" "$LOG" || { echo "FAIL: docker login with expected registry not called"; exit 1; }
+          grep -q "docker-login-password fake-ecr-password" "$LOG" || { echo "FAIL: password not piped to docker login"; exit 1; }
+          grep -q "docker system prune -af" "$LOG" || { echo "FAIL: docker system prune not called"; exit 1; }
+          grep -q "meta-data/instance-id" "$LOG" || { echo "FAIL: EC2 metadata not queried"; exit 1; }
+          echo "PASS"
+
+      - name: Assert GPU_FLAG not set (no NVIDIA GPU)
+        run: |
+          echo "GPU_FLAG='${GPU_FLAG:-}'"
+          if [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG unexpectedly set"
+            exit 1
+          fi
+          echo "PASS"

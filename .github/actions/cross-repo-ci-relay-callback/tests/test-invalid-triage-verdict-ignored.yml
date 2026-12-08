@@ -1,0 +1,48 @@
+name: Test invalid triage verdict is ignored
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local relay + OIDC endpoint
+        run: |
+          rm -rf /tmp/crcr && mkdir -p /tmp/crcr
+          nohup python3 tests/fixtures/mock_relay.py 18763 /tmp/crcr > /tmp/crcr/server.log 2>&1 &
+          for i in $(seq 1 50); do
+            curl -s --noproxy '*' http://127.0.0.1:18763/health && break
+            sleep 0.2
+          done
+          echo "ACTIONS_ID_TOKEN_REQUEST_URL=http://127.0.0.1:18763/token?api-version=2.0" >> "$GITHUB_ENV"
+          echo "ACTIONS_ID_TOKEN_REQUEST_TOKEN=mock-request-token" >> "$GITHUB_ENV"
+          echo "NO_PROXY=127.0.0.1,localhost" >> "$GITHUB_ENV"
+          echo "no_proxy=127.0.0.1,localhost" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: success
+          event-type: periodic
+          delivery-id: 1111111111111111111111111111111111111111
+          triage-verdict: '["not", "an", "object"]'
+          callback-url: http://127.0.0.1:18763/github/callback
+      - name: Assert callback sent without triage verdict
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: action should succeed"; exit 1; fi
+          python3 - <<'EOF'
+          import glob, json, sys
+          files = sorted(glob.glob('/tmp/crcr/req-*.json'))
+          if len(files) != 1:
+              print("FAIL: expected 1 request, got", files); sys.exit(1)
+          rec = json.load(open(files[0])); print(json.dumps(rec, indent=2))
+          b = rec["body"]; w = b["workflow"]
+          if b["event_type"] != "periodic":
+              print("FAIL: event_type"); sys.exit(1)
+          if "triage_verdict" in w:
+              print("FAIL: invalid triage verdict should be dropped"); sys.exit(1)
+          print("PASS")
+          EOF

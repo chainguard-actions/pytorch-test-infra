@@ -1,0 +1,37 @@
+name: Test basic script run without cache
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare script and env file
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/work-basic"
+          cat > "$GITHUB_WORKSPACE/work-basic/run.sh" <<'EOF'
+          echo "running script, MY_VAR=${MY_VAR}"
+          echo "${MY_VAR}" > marker.txt
+          EOF
+          echo 'export MY_VAR=hello-from-env-file' > "$RUNNER_TEMP/build_env.sh"
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/build_env.sh" >> "$GITHUB_ENV"
+          echo "CONDA_RUN=" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          repository: work-basic
+          script: run.sh
+      - name: Assert script ran in repository dir with env file sourced
+        run: |
+          f="$GITHUB_WORKSPACE/work-basic/marker.txt"
+          if [ ! -f "$f" ]; then
+            echo "FAIL: marker file not found"
+            exit 1
+          fi
+          content="$(cat "$f")"
+          echo "marker: $content"
+          if [ "$content" != "hello-from-env-file" ]; then
+            echo "FAIL: expected 'hello-from-env-file'"
+            exit 1
+          fi
+          echo "PASS"

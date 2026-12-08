@@ -1,0 +1,68 @@
+name: Test setup-windows with a cuda version
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install Windows tool shims
+        run: |
+          set -eu
+          SHIMS="$RUNNER_TEMP/shims"
+          mkdir -p "$SHIMS"
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+          cat > "$SHIMS/curl" <<EOF
+          #!/bin/sh
+          case "\$*" in
+            *169.254.169.254*) echo "shim: no EC2 metadata" >&2; exit 22 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+          cat > "$SHIMS/powershell" <<'EOF'
+          #!/bin/sh
+          echo "shim powershell: $*"
+          exit 0
+          EOF
+          # cygpath shim that rewrites the path so we can verify it is used
+          cat > "$SHIMS/cygpath" <<'EOF'
+          #!/bin/sh
+          echo "$1"
+          echo "$1" > "${RUNNER_TEMP}/cygpath-called"
+          EOF
+          chmod +x "$SHIMS/curl" "$SHIMS/powershell" "$SHIMS/cygpath"
+          echo "$SHIMS" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: "12.4"
+      - name: Assert cygpath was used for the artifact dir
+        run: |
+          if [ ! -f "$RUNNER_TEMP/cygpath-called" ]; then
+            echo "FAIL: cygpath was not invoked"
+            exit 1
+          fi
+          got="$(cat "$RUNNER_TEMP/cygpath-called")"
+          echo "cygpath arg: $got"
+          if [ "$got" != "$RUNNER_TEMP" ]; then
+            echo "FAIL: cygpath called with unexpected arg"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert environment variables exported
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          if [ -z "$RUNNER_ARTIFACT_DIR" ] || [ ! -d "$RUNNER_ARTIFACT_DIR" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR missing"
+            exit 1
+          fi
+          if [ -z "$RUNNER_TEST_RESULTS_DIR" ] || [ ! -d "$RUNNER_TEST_RESULTS_DIR" ]; then
+            echo "FAIL: RUNNER_TEST_RESULTS_DIR missing"
+            exit 1
+          fi
+          if [ "$(git config --global --get core.longpaths)" != "true" ]; then
+            echo "FAIL: core.longpaths not set"
+            exit 1
+          fi
+          echo "PASS"

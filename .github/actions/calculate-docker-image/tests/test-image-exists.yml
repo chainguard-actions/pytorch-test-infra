@@ -1,0 +1,45 @@
+name: Test computed image when image already exists in registry
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock aws and docker
+        run: |
+          mkdir -p /tmp/mockbin
+          rm -f /tmp/build-args.txt /tmp/docker-calls.log
+          printf '#!/bin/sh\necho "aws $*" >> /tmp/aws-calls.log\necho fake-password\nexit 0\n' > /tmp/mockbin/aws
+          printf '#!/bin/sh\necho "$*" >> /tmp/docker-calls.log\nexit 0\n' > /tmp/mockbin/docker
+          chmod +x /tmp/mockbin/aws /tmp/mockbin/docker
+          echo "/tmp/mockbin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image-name: test-image
+          docker-build-dir: tests/fixtures/docker
+          docker-registry: example.registry.local
+          repo-name: test-repo
+      - name: Assert docker-image and no build
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          HASH="$(git rev-parse HEAD:tests/fixtures/docker)"
+          EXPECTED="example.registry.local/test-repo/test-image:${HASH}"
+          echo "actual:   $ACTUAL"
+          echo "expected: $EXPECTED"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL: docker-image mismatch"
+            exit 1
+          fi
+          cat /tmp/docker-calls.log || true
+          if ! grep -q "manifest inspect $EXPECTED" /tmp/docker-calls.log; then
+            echo "FAIL: expected docker manifest inspect of the computed image"
+            exit 1
+          fi
+          if [ -f /tmp/build-args.txt ]; then
+            echo "FAIL: build script should not have run"
+            exit 1
+          fi
+          echo "PASS"

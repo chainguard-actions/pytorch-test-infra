@@ -1,0 +1,51 @@
+name: Test always-rebuild runs the build script
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock aws and docker
+        run: |
+          mkdir -p /tmp/mockbin
+          rm -f /tmp/build-args.txt /tmp/docker-calls.log
+          printf '#!/bin/sh\necho fake-password\nexit 0\n' > /tmp/mockbin/aws
+          printf '#!/bin/sh\necho "$*" >> /tmp/docker-calls.log\nexit 0\n' > /tmp/mockbin/docker
+          chmod +x /tmp/mockbin/aws /tmp/mockbin/docker
+          echo "/tmp/mockbin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image-name: test-image
+          docker-build-dir: tests/fixtures/docker
+          docker-registry: example.registry.local
+          repo-name: test-repo
+          always-rebuild: "true"
+      - name: Assert build script invoked with computed image
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          HASH="$(git rev-parse HEAD:tests/fixtures/docker)"
+          EXPECTED="example.registry.local/test-repo/test-image:${HASH}"
+          echo "actual:   $ACTUAL"
+          echo "expected: $EXPECTED"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL: docker-image mismatch"
+            exit 1
+          fi
+          if [ ! -f /tmp/build-args.txt ]; then
+            echo "FAIL: build script was not invoked"
+            exit 1
+          fi
+          ARGS="$(cat /tmp/build-args.txt)"
+          echo "build args: $ARGS"
+          case "$ARGS" in
+            *"-t $EXPECTED"*) ;;
+            *) echo "FAIL: build args missing '-t $EXPECTED'"; exit 1 ;;
+          esac
+          if grep -q "^push" /tmp/docker-calls.log 2>/dev/null; then
+            echo "FAIL: should not push when push is unset"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,37 @@
+name: Test full registry image name is used as-is
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock aws and docker
+        run: |
+          mkdir -p /tmp/mockbin
+          rm -f /tmp/build-args.txt /tmp/docker-calls.log
+          printf '#!/bin/sh\necho fake-password\nexit 0\n' > /tmp/mockbin/aws
+          printf '#!/bin/sh\necho "$*" >> /tmp/docker-calls.log\nexit 0\n' > /tmp/mockbin/docker
+          chmod +x /tmp/mockbin/aws /tmp/mockbin/docker
+          echo "/tmp/mockbin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image-name: example.registry.local/test-repo/test-image:sometag
+          docker-build-dir: tests/fixtures/docker
+          docker-registry: example.registry.local
+          repo-name: test-repo
+      - name: Assert docker-image unchanged
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "example.registry.local/test-repo/test-image:sometag" ]; then
+            echo "FAIL: expected full name to be used as-is"
+            exit 1
+          fi
+          if [ -f /tmp/build-args.txt ]; then
+            echo "FAIL: build script should not have run"
+            exit 1
+          fi
+          echo "PASS"

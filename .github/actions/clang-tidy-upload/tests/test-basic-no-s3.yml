@@ -1,0 +1,44 @@
+name: Test basic sanity check without S3 upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install stub check_s3.py helper and ensure no binaries present
+        run: |
+          mkdir -p tools/clang-tidy-checks
+          cat > tools/clang-tidy-checks/check_s3.py <<'EOF'
+          import os, sys
+          log = os.path.join(os.environ.get("GITHUB_WORKSPACE", "."), "check_s3_calls.log")
+          with open(log, "a") as f:
+              f.write(" ".join(sys.argv[1:]) + "\n")
+          sys.exit(0)
+          EOF
+          rm -f clang-tidy clang-format check_s3_calls.log
+      - id: action
+        uses: .
+        with:
+          platform: linux64
+          version: "17.0.6"
+      - name: Assert check_s3 was called with correct keys
+        run: |
+          cat check_s3_calls.log
+          if ! grep -q -- "--s3-key linux64/17.0.6/clang-tidy --local-file clang-tidy" check_s3_calls.log; then
+            echo "FAIL: clang-tidy check not invoked correctly"; exit 1
+          fi
+          if ! grep -q -- "--s3-key linux64/17.0.6/clang-format --local-file clang-format" check_s3_calls.log; then
+            echo "FAIL: clang-format check not invoked correctly"; exit 1
+          fi
+          if [ "$(wc -l < check_s3_calls.log)" -ne 2 ]; then
+            echo "FAIL: expected exactly 2 calls"; exit 1
+          fi
+          echo "PASS"
+      - name: Assert action succeeded
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL"; exit 1; fi
+          echo "PASS"

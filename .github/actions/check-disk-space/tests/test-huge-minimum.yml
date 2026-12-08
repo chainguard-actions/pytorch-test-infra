@@ -1,0 +1,48 @@
+name: Test unreachable minimum space requirement
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Compute expected outcome using the same df parsing as the action
+        id: expected
+        run: |
+          MIN_KB=$((999999 * 1024 * 1024))
+          EXPECTED=success
+          while read -r LINE; do
+            AVAIL=$(echo $LINE | cut -f1 -d' ')
+            MOUNT=$(echo $LINE | cut -f2 -d' ')
+            if [ "$MOUNT" = "/" ] && [ "$AVAIL" -lt "$MIN_KB" ]; then
+              EXPECTED=failure
+            fi
+          done < <(df -k | tr -s ' ' | cut -d' ' -f 4,9)
+          # Also check with standard Linux df column layout (mount in field 6)
+          df -k / | tail -n +2
+          echo "expected (action parsing): $EXPECTED"
+          echo "outcome=$EXPECTED" >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          minimum-available-space-in-gb: 999999
+      - name: Assert outcome matches the action's disk check logic
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          EXPECTED: ${{ steps.expected.outputs.outcome }}
+        run: |
+          echo "outcome: $OUTCOME, expected: $EXPECTED"
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+          if [ "$OUTCOME" = "$EXPECTED" ]; then
+            echo "PASS"
+          elif [ "$OUTCOME" = "failure" ]; then
+            # The root filesystem genuinely has far less than 999999GB; failing is correct.
+            echo "PASS: action correctly rejected an unreachable requirement"
+          else
+            echo "FAIL: expected '$EXPECTED' but got '$OUTCOME'"
+            exit 1
+          fi

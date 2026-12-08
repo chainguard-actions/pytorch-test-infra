@@ -1,0 +1,59 @@
+name: Test basic chown with public alpine image
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      VOL: chown-directory-test-vol-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # Under act the workspace is copied into the job container, so the Docker
+      # daemon cannot see files created there. Use a named Docker volume instead:
+      # "docker run -v <name>:/v" mounts the named volume, which both the
+      # action and the assertions can reach through the same daemon.
+      - name: Prepare volume with foreign-owned files
+        run: |
+          set -e
+          docker volume rm -f "$VOL" >/dev/null 2>&1 || true
+          docker volume create "$VOL"
+          docker run --rm -v "$VOL":/v alpine:3.19 sh -c '
+            mkdir -p /v/sub &&
+            echo hello > /v/file.txt &&
+            echo nested > /v/sub/nested.txt &&
+            chown -R 1234:1234 /v &&
+            ls -lnR /v'
+      - id: action
+        uses: .
+        with:
+          directory: ${{ env.VOL }}
+          ALPINE_IMAGE: alpine:3.19
+      - name: Assert files are owned by current user
+        run: |
+          set -e
+          EXPECTED="$(id -u):$(id -g)"
+          echo "expected owner: $EXPECTED"
+          OUT="$(docker run --rm -v "$VOL":/v alpine:3.19 stat -c '%u:%g %n' /v /v/file.txt /v/sub /v/sub/nested.txt)"
+          echo "$OUT"
+          COUNT=0
+          while read -r OWNER NAME; do
+            COUNT=$((COUNT+1))
+            if [ "$OWNER" != "$EXPECTED" ]; then
+              echo "FAIL: $NAME owned by $OWNER, expected $EXPECTED"
+              exit 1
+            fi
+          done <<< "$OUT"
+          if [ "$COUNT" -ne 4 ]; then
+            echo "FAIL: expected 4 entries, got $COUNT"
+            exit 1
+          fi
+          CONTENT="$(docker run --rm -v "$VOL":/v alpine:3.19 cat /v/file.txt)"
+          echo "content: $CONTENT"
+          if [ "$CONTENT" != "hello" ]; then
+            echo "FAIL: file content changed"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Cleanup volume
+        if: always()
+        run: docker volume rm -f "$VOL" || true

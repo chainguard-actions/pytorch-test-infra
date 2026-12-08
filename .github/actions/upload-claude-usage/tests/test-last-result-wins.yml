@@ -1,0 +1,52 @@
+name: Test last result entry wins and non-numeric values default to 0
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI and metrics file
+        run: |
+          mkdir -p /tmp/fakebin /tmp/claude-test
+          rm -f /tmp/claude_usage.json /tmp/aws-args.txt /tmp/aws-uploaded.json
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-args.txt
+          if [ "$1" = "s3" ] && [ "$2" = "cp" ]; then
+            cp "$3" /tmp/aws-uploaded.json
+          fi
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/aws
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+          cat > /tmp/claude-test/multi.json <<'EOF'
+          [
+            {"type": "result", "duration_ms": 1, "num_turns": 1, "modelUsage": {"first-model": {}}},
+            "a string entry",
+            {"type": "result", "duration_ms": "999", "num_turns": "not-a-number", "total_cost_usd": "1.5",
+             "usage": {"input_tokens": "abc", "output_tokens": 5},
+             "modelUsage": {"second-model": {}}}
+          ]
+          EOF
+      - id: action
+        uses: .
+        with:
+          metrics-file: /tmp/claude-test/multi.json
+      - name: Assert payload from last result
+        run: |
+          cat /tmp/aws-uploaded.json || { echo "FAIL: no upload"; exit 1; }
+          P=/tmp/aws-uploaded.json
+          check() {
+            actual="$(jq -c "$1" "$P")"
+            echo "$1 => $actual (expected $2)"
+            if [ "$actual" != "$2" ]; then echo "FAIL: $1"; exit 1; fi
+          }
+          check '.duration_ms' '999'
+          check '.num_turns' '0'
+          check '.total_cost_usd' '1.5'
+          check '.input_tokens' '0'
+          check '.output_tokens' '5'
+          check '.cache_read_input_tokens' '0'
+          check '.model' '"second-model"'
+          echo "PASS"

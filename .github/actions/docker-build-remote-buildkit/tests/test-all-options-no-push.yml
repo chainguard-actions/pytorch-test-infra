@@ -1,0 +1,60 @@
+name: Test all buildx options with push=false
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker CLI
+        run: |
+          rm -rf /tmp/fake-docker /tmp/fakebin
+          mkdir -p /tmp/fakebin /tmp/fake-docker
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo success > /tmp/fake-docker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: |
+            registry.example.com/one:1
+
+            registry.example.com/one:2
+          context: tests/fixtures
+          file: tests/fixtures/Dockerfile.custom
+          target: builder
+          push: 'false'
+          cache-from: |
+            type=registry,ref=registry.example.com/cache:a
+            type=gha
+          cache-to: type=inline
+      - name: Assert arguments
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+        run: |
+          echo "image: $IMAGE"
+          [ "$IMAGE" = "registry.example.com/one:1" ] || { echo "FAIL: wrong image output"; exit 1; }
+          ARGS="$(tr '\n' ' ' < /tmp/fake-docker/build-1.args)"
+          echo "args: $ARGS"
+          for expect in \
+            "--tag registry.example.com/one:1 " \
+            "--tag registry.example.com/one:2 " \
+            "--file tests/fixtures/Dockerfile.custom " \
+            "--target builder " \
+            "--cache-from type=registry,ref=registry.example.com/cache:a " \
+            "--cache-from type=gha " \
+            "--cache-to type=inline "; do
+            case "$ARGS" in
+              *"$expect"*) echo "ok: $expect" ;;
+              *) echo "FAIL: missing '$expect'"; exit 1 ;;
+            esac
+          done
+          if grep -qFx -- "--push" /tmp/fake-docker/build-1.args; then
+            echo "FAIL: --push should not be passed when push=false"; exit 1
+          fi
+          ntags="$(grep -cFx -- "--tag" /tmp/fake-docker/build-1.args)"
+          [ "$ntags" = "2" ] || { echo "FAIL: expected 2 tags, got $ntags"; exit 1; }
+          last="$(tail -n1 /tmp/fake-docker/build-1.args)"
+          [ "$last" = "tests/fixtures" ] || { echo "FAIL: wrong context '$last'"; exit 1; }
+          echo "PASS"

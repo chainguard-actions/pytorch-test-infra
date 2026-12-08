@@ -1,0 +1,78 @@
+name: Test nightly completed callback
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local relay + OIDC endpoint
+        run: |
+          rm -rf /tmp/crcr && mkdir -p /tmp/crcr
+          nohup python3 tests/fixtures/mock_relay.py 18761 /tmp/crcr > /tmp/crcr/server.log 2>&1 &
+          for i in $(seq 1 50); do
+            curl -s --noproxy '*' http://127.0.0.1:18761/health && break
+            sleep 0.2
+          done
+          echo "ACTIONS_ID_TOKEN_REQUEST_URL=http://127.0.0.1:18761/token?api-version=2.0" >> "$GITHUB_ENV"
+          echo "ACTIONS_ID_TOKEN_REQUEST_TOKEN=mock-request-token" >> "$GITHUB_ENV"
+          echo "NO_PROXY=127.0.0.1,localhost" >> "$GITHUB_ENV"
+          echo "no_proxy=127.0.0.1,localhost" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: success
+          event-type: nightly
+          delivery-id: 0123456789abcdef0123456789abcdef01234567
+          job-name: build-cpu
+          test-results: '{"passed": 10, "failed": 1, "skipped": 2}'
+          failed-tests-detail: '[{"name":"test_foo","classname":"TestBar","message":"AssertionError"}]'
+          artifact-url: https://example.com/artifacts/123
+          callback-url: http://127.0.0.1:18761/github/callback/
+      - name: Assert callback payload
+        run: |
+          cat /tmp/crcr/server.log || true
+          python3 - <<'EOF'
+          import glob, json, sys
+          files = sorted(glob.glob('/tmp/crcr/req-*.json'))
+          print("requests:", files)
+          if len(files) != 1:
+              print("FAIL: expected exactly 1 callback request"); sys.exit(1)
+          rec = json.load(open(files[0]))
+          print(json.dumps(rec, indent=2))
+          b = rec["body"]; w = b["workflow"]
+          checks = [
+              (rec["path"] == "/github/callback", "path trailing slash stripped"),
+              (rec["auth"] == "Bearer mock-oidc-token-xyz", "OIDC bearer token"),
+              (rec["content_type"] == "application/json", "content type"),
+              (b["event_type"] == "nightly", "event_type"),
+              (b["delivery_id"] == "0123456789abcdef0123456789abcdef01234567", "delivery_id"),
+              (b["payload"]["head_sha"] == b["delivery_id"], "head_sha"),
+              (b["payload"]["repository"]["full_name"] == "pytorch/pytorch", "repo"),
+              ("release_tag" not in b, "no release_tag"),
+              (w["schema_version"] == "1", "schema_version"),
+              (w["status"] == "completed", "status"),
+              (w["conclusion"] == "success", "conclusion"),
+              (w["job_name"] == "build-cpu", "job_name"),
+              (w["name"] == "Test nightly completed callback", "workflow name"),
+              (w["test_results"] == {"passed": 10, "failed": 1, "skipped": 2}, "test_results"),
+              (w["failed_tests_detail"][0]["name"] == "test_foo", "failed_tests_detail"),
+              (w["artifact_url"] == "https://example.com/artifacts/123", "artifact_url"),
+              (w["started_at"] is not None and w["completed_at"] is not None, "timestamps"),
+              ("triage_verdict" not in w, "no triage verdict"),
+              (bool(w["check_run_id"]), "check_run_id present"),
+          ]
+          bad = [name for ok, name in checks if not ok]
+          if bad:
+              print("FAIL:", bad); sys.exit(1)
+          print("PASS")
+          EOF
+      - name: Assert OIDC token was requested with the relay audience
+        run: |
+          cat /tmp/crcr/token-requests.log
+          if ! grep -q 'audience=pytorch-cross-repo-ci-relay' /tmp/crcr/token-requests.log; then
+            echo "FAIL: audience not requested"
+            exit 1
+          fi
+          echo "PASS"

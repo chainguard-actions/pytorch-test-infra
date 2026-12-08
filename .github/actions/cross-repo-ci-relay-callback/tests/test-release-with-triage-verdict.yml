@@ -1,0 +1,55 @@
+name: Test release callback with triage verdict
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local relay + OIDC endpoint
+        run: |
+          rm -rf /tmp/crcr && mkdir -p /tmp/crcr
+          nohup python3 tests/fixtures/mock_relay.py 18762 /tmp/crcr > /tmp/crcr/server.log 2>&1 &
+          for i in $(seq 1 50); do
+            curl -s --noproxy '*' http://127.0.0.1:18762/health && break
+            sleep 0.2
+          done
+          echo "ACTIONS_ID_TOKEN_REQUEST_URL=http://127.0.0.1:18762/token?api-version=2.0" >> "$GITHUB_ENV"
+          echo "ACTIONS_ID_TOKEN_REQUEST_TOKEN=mock-request-token" >> "$GITHUB_ENV"
+          echo "NO_PROXY=127.0.0.1,localhost" >> "$GITHUB_ENV"
+          echo "no_proxy=127.0.0.1,localhost" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: failure
+          event-type: release
+          delivery-id: fedcba9876543210fedcba9876543210fedcba98
+          release-tag: v2.9.0-rc1
+          triage-verdict: '{"schema_version":1,"category":"upstream","confidence":"high","summary":"aten::foo changed"}'
+          callback-url: http://127.0.0.1:18762/github/callback
+      - name: Assert release payload
+        run: |
+          python3 - <<'EOF'
+          import glob, json, sys
+          files = sorted(glob.glob('/tmp/crcr/req-*.json'))
+          if len(files) != 1:
+              print("FAIL: expected 1 request, got", files); sys.exit(1)
+          rec = json.load(open(files[0])); print(json.dumps(rec, indent=2))
+          b = rec["body"]; w = b["workflow"]
+          checks = [
+              (b["event_type"] == "release", "event_type"),
+              (b["release_tag"] == "v2.9.0-rc1", "release_tag"),
+              (b["delivery_id"] == "fedcba9876543210fedcba9876543210fedcba98", "delivery_id"),
+              (w["conclusion"] == "failure", "conclusion"),
+              (w["job_name"] == "test", "default job_name is github.job"),
+              (w.get("triage_verdict", {}).get("category") == "upstream", "triage_verdict"),
+              (w["triage_verdict"]["confidence"] == "high", "confidence"),
+              ("artifact_url" not in w, "no artifact_url"),
+              ("test_results" not in w, "no test_results"),
+          ]
+          bad = [n for ok, n in checks if not ok]
+          if bad:
+              print("FAIL:", bad); sys.exit(1)
+          print("PASS")
+          EOF

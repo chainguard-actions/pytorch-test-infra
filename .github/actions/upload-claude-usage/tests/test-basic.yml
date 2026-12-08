@@ -1,0 +1,66 @@
+name: Test basic upload with valid metrics
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI and metrics file
+        run: |
+          mkdir -p /tmp/fakebin /tmp/claude-test
+          rm -f /tmp/claude_usage.json /tmp/aws-args.txt /tmp/aws-uploaded.json
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-args.txt
+          if [ "$1" = "s3" ] && [ "$2" = "cp" ]; then
+            cp "$3" /tmp/aws-uploaded.json
+          fi
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/aws
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+          cat > /tmp/claude-test/metrics.json <<'EOF'
+          [
+            {"type": "system", "subtype": "init"},
+            {"type": "assistant", "message": {"content": "hi"}},
+            {"type": "result", "duration_ms": 12345, "num_turns": 7, "total_cost_usd": 0.42,
+             "result": "some long text",
+             "usage": {"input_tokens": 100, "output_tokens": 200, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 400},
+             "modelUsage": {"claude-sonnet-4": {"inputTokens": 100}}}
+          ]
+          EOF
+      - id: action
+        uses: .
+        with:
+          metrics-file: /tmp/claude-test/metrics.json
+      - name: Assert upload happened with correct payload
+        run: |
+          echo "aws args:"; cat /tmp/aws-args.txt || { echo "FAIL: aws not called"; exit 1; }
+          echo "payload:"; cat /tmp/aws-uploaded.json || { echo "FAIL: no uploaded payload"; exit 1; }
+          P=/tmp/aws-uploaded.json
+          check() {
+            actual="$(jq -c "$1" "$P")"
+            echo "$1 => $actual (expected $2)"
+            if [ "$actual" != "$2" ]; then echo "FAIL: $1"; exit 1; fi
+          }
+          check '.duration_ms' '12345'
+          check '.num_turns' '7'
+          check '.total_cost_usd' '0.42'
+          check '.input_tokens' '100'
+          check '.output_tokens' '200'
+          check '.cache_read_input_tokens' '300'
+          check '.cache_creation_input_tokens' '400'
+          check '.model' '"claude-sonnet-4"'
+          check '.pr_number' '0'
+          check '.event_name' '"workflow_dispatch"'
+          check 'has("result")' 'false'
+          check '.run_id | type' '"number"'
+          check '.run_attempt | type' '"number"'
+          check '.timestamp | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.000$")' 'true'
+          ARGS="$(cat /tmp/aws-args.txt)"
+          case "$ARGS" in
+            "s3 cp /tmp/claude_usage.json s3://ossci-raw-job-status/claude_code_usage/"*.json) echo "PASS: default S3 destination" ;;
+            *) echo "FAIL: unexpected aws args: $ARGS"; exit 1 ;;
+          esac
+          echo "PASS"

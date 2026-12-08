@@ -1,0 +1,42 @@
+name: Test waiting for ssh sessions to drain
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock docker and a who that reports sessions twice
+        run: |
+          set -eu
+          MOCK=/tmp/mockbin
+          mkdir -p "$MOCK"
+          rm -f /tmp/docker-calls.log /tmp/who-calls.log
+          cat > "$MOCK/docker" <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/docker-calls.log
+          exit 0
+          EOF
+          cat > "$MOCK/who" <<'EOF'
+          #!/bin/sh
+          echo "called" >> /tmp/who-calls.log
+          n=$(wc -l < /tmp/who-calls.log)
+          if [ "$n" -le 2 ]; then
+            echo "user pts/0 2024-01-01 00:00"
+          fi
+          EOF
+          chmod +x "$MOCK/docker" "$MOCK/who"
+          echo "$MOCK" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        timeout-minutes: 5
+      - name: Assert loop waited until sessions drained
+        run: |
+          COUNT=$(wc -l < /tmp/who-calls.log)
+          echo "who calls: $COUNT"
+          if [ "$COUNT" -ne 3 ]; then
+            echo "FAIL: expected who to be polled 3 times"
+            exit 1
+          fi
+          grep -qx "system prune -af" /tmp/docker-calls.log || { echo "FAIL: docker system prune -af not called"; exit 1; }
+          echo "PASS"

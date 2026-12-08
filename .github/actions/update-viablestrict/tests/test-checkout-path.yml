@@ -1,0 +1,41 @@
+name: Test target repository is checked out under its name with full history
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          repository: octocat/Hello-World
+          stable-branch: test-stable-branch
+          requires: '["pull"]'
+          secret-bot-token: ${{ github.token }}
+          clickhouse-url: http://127.0.0.1:1
+          clickhouse-username: nobody
+          clickhouse-password: nothing
+      - name: Assert repository checked out into subdirectory
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "skipped" ] || [ -z "$OUTCOME" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+          DIR="$GITHUB_WORKSPACE/octocat/Hello-World"
+          ls -la "$DIR" || true
+          if [ ! -d "$DIR/.git" ]; then
+            echo "FAIL: expected git checkout at $DIR"
+            exit 1
+          fi
+          SHALLOW="$(git -C "$DIR" rev-parse --is-shallow-repository)"
+          echo "shallow: $SHALLOW"
+          if [ "$SHALLOW" != "false" ]; then
+            echo "FAIL: expected full history (fetch-depth: 0)"
+            exit 1
+          fi
+          echo "PASS"

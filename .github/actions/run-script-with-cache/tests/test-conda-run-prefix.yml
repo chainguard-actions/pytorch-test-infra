@@ -1,0 +1,32 @@
+name: Test CONDA_RUN prefix is used
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare script and env file
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/work-conda"
+          cat > "$GITHUB_WORKSPACE/work-conda/run.sh" <<'EOF'
+          echo "PREFIX_VAR=${PREFIX_VAR:-unset}"
+          echo "${PREFIX_VAR:-unset}" > marker.txt
+          EOF
+          : > "$RUNNER_TEMP/build_env.sh"
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/build_env.sh" >> "$GITHUB_ENV"
+          echo "CONDA_RUN=env PREFIX_VAR=via-conda-run" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          repository: work-conda
+          script: run.sh
+      - name: Assert CONDA_RUN prefix applied
+        run: |
+          content="$(cat "$GITHUB_WORKSPACE/work-conda/marker.txt")"
+          echo "marker: $content"
+          if [ "$content" != "via-conda-run" ]; then
+            echo "FAIL: expected 'via-conda-run'"
+            exit 1
+          fi
+          echo "PASS"

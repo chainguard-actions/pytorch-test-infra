@@ -1,0 +1,47 @@
+name: Test action manifest structure
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+      - name: Assert action ran (cmd/nvidia-smi unavailable on Linux runner)
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert manifest declares the expected composite steps
+        run: |
+          F=""
+          for c in \
+            "$GITHUB_WORKSPACE/.github/actions/setup-nvidia-windows/action.yml" \
+            "$GITHUB_WORKSPACE/.github/actions/setup-nvidia-windows/action.yaml" \
+            "$GITHUB_WORKSPACE/action.yml" \
+            "$GITHUB_WORKSPACE/action.yaml"; do
+            [ -f "$c" ] && F="$c" && break
+          done
+          if [ -z "$F" ]; then
+            F="$(find "$GITHUB_WORKSPACE" -path '*setup-nvidia-windows/action.y*ml' -not -path '*/node_modules/*' 2>/dev/null | head -n1)"
+          fi
+          if [ -z "$F" ]; then
+            echo "FAIL: setup-nvidia-windows action.yml not found"
+            exit 1
+          fi
+          echo "manifest: $F"
+          cat "$F"
+          fail=0
+          grep -q 'using: composite' "$F" || { echo "FAIL: not a composite action"; fail=1; }
+          grep -q 'shell: cmd' "$F" || { echo "FAIL: expected cmd shell"; fail=1; }
+          grep -q 'driver_update.bat' "$F" || { echo "FAIL: driver_update.bat not referenced"; fail=1; }
+          grep -q 'nvidia-smi' "$F" || { echo "FAIL: nvidia-smi verification step missing"; fail=1; }
+          [ "$fail" -eq 0 ] || exit 1
+          echo "PASS"
