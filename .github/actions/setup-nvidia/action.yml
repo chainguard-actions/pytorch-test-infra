@@ -94,7 +94,7 @@ runs:
 
     - name: Install nvidia driver, nvidia-docker runtime, set GPU_FLAG
       if: ${{ steps.detect-gpu.outputs.HAS_NVIDIA == 'true' && steps.check-container.outputs.IN_CONTAINER_RUNNER != 'true' }}
-      uses: chainguard-actions/nick-fields-retry@e7fdffcd7ddf9b04bb32ed4483c922df29ae322c
+      uses: chainguard-actions/nick-fields-retry@f6ee0acff0dc9747d1b474f98d6d11556c5cc2c7
       env:
         REQUESTED_DRIVER_VERSION: ${{ inputs.driver-version }}
       with:
