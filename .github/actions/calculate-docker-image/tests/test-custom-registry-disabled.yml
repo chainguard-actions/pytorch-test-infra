@@ -1,0 +1,33 @@
+name: Test use-custom-docker-registry false
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      AWS_EC2_METADATA_DISABLED: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - run: chmod +x tests/fixtures/docker/build.sh && rm -f /tmp/calc-docker-build-args.txt
+      - id: action
+        uses: .
+        with:
+          docker-image-name: test-image:sometag
+          docker-build-dir: tests/fixtures/docker
+          use-custom-docker-registry: "false"
+          always-rebuild: "true"
+          repo-name: myrepo
+      - name: Assert image name is returned unchanged and nothing built
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "test-image:sometag" ]; then
+            echo "FAIL: expected 'test-image:sometag'"
+            exit 1
+          fi
+          if [ -f /tmp/calc-docker-build-args.txt ]; then
+            echo "FAIL: build script should not have run"
+            exit 1
+          fi
+          echo "PASS"

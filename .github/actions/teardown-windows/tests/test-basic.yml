@@ -1,0 +1,75 @@
+name: Test basic teardown (no ssh sessions)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install a 'powershell' shim (action targets Windows; act runs Linux)
+        run: |
+          mkdir -p "$RUNNER_TEMP/shim"
+          LOG="$RUNNER_TEMP/powershell-calls.log"
+          : > "$LOG"
+          cat > "$RUNNER_TEMP/shim/powershell" <<EOF
+          #!/bin/bash
+          LOG="$LOG"
+          EOF
+          cat >> "$RUNNER_TEMP/shim/powershell" <<'EOF'
+          script=""
+          for a in "$@"; do
+            for tok in $a; do
+              t="${tok#.}"; t="${t//\'/}"; t="${t//\"/}"; t="${t# }"
+              if [ -f "$t" ]; then script="$t"; fi
+            done
+          done
+          if [ -z "$script" ]; then
+            echo "shim: could not locate script in args: $*" >&2
+            exit 1
+          fi
+          echo "=== CALL: $script" >> "$LOG"
+          cat "$script" >> "$LOG"
+          echo "" >> "$LOG"
+          if command -v pwsh >/dev/null 2>&1; then
+            combined="$(mktemp --suffix=.ps1)"
+            cat > "$combined" <<'PS'
+          function Get-CimInstance { param($ClassName, $Filter) }
+          function Get-CimAssociatedInstance { param([Parameter(ValueFromPipeline=$true)]$InputObject, $Association) process { } }
+          function Get-Process { param([Parameter(Position=0)]$Name, [switch]$IncludeUserName, $ErrorAction) @() }
+          function Stop-Process { param($Id) Write-Output "would stop $Id" }
+          PS
+            cat "$script" >> "$combined"
+            pwsh -NoProfile -NonInteractive -File "$combined"
+            rc=$?
+            echo "=== PWSH_RC: $rc" >> "$LOG"
+            exit $rc
+          fi
+          echo "=== NO_PWSH" >> "$LOG"
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/shim/powershell"
+          echo "$RUNNER_TEMP/shim" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert both teardown steps ran
+        run: |
+          LOG="$RUNNER_TEMP/powershell-calls.log"
+          cat "$LOG"
+          calls=$(grep -c '^=== CALL:' "$LOG" || true)
+          echo "calls: $calls"
+          if [ "$calls" != "2" ]; then
+            echo "FAIL: expected 2 powershell invocations"
+            exit 1
+          fi
+          grep -q "Holding runner until all ssh sessions have logged out" "$LOG" || { echo "FAIL: drain step missing"; exit 1; }
+          grep -q "Get-SSH-Users" "$LOG" || { echo "FAIL: Get-SSH-Users missing"; exit 1; }
+          grep -q "Stop-Process" "$LOG" || { echo "FAIL: kill step missing"; exit 1; }
+          if grep -q '^=== PWSH_RC: [1-9]' "$LOG"; then
+            echo "FAIL: pwsh run returned non-zero"
+            exit 1
+          fi
+          if [ "${{ steps.action.outcome }}" != "success" ]; then
+            echo "FAIL: action outcome ${{ steps.action.outcome }}"
+            exit 1
+          fi
+          echo "PASS"

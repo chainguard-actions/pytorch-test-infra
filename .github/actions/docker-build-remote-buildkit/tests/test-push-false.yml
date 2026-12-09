@@ -1,0 +1,49 @@
+name: Test push false with defaults
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      FAKE_DOCKER_MODE: success
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          mkdir -p /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker.sh" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          rm -f /tmp/docker-calls.log /tmp/docker-build-count
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/test/only:latest
+          push: 'false'
+      - name: Assert image output
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/test/only:latest" ]; then
+            echo "FAIL: expected 'ghcr.io/test/only:latest'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert no --push and default context, no optional flags
+        run: |
+          cat /tmp/docker-calls.log
+          build="$(grep '^|buildx|build|' /tmp/docker-calls.log)"
+          echo "build: $build"
+          if echo "$build" | grep -qF -- "|--push|"; then
+            echo "FAIL: --push should not be passed"; exit 1
+          fi
+          for flag in --file --target --build-arg --label --cache-from --cache-to; do
+            if echo "$build" | grep -qF -- "|$flag|"; then
+              echo "FAIL: unexpected $flag"; exit 1
+            fi
+          done
+          if ! echo "$build" | grep -qE '\|\.\|$'; then
+            echo "FAIL: expected default context '.' as last arg"; exit 1
+          fi
+          echo "PASS"

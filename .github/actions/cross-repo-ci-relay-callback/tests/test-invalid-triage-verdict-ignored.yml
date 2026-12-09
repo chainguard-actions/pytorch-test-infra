@@ -1,0 +1,42 @@
+name: Test invalid triage verdict is ignored
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC / relay mock
+        run: bash tests/fixtures/start_mock.sh 200
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: success
+          event-type: nightly
+          delivery-id: 2222222222222222222222222222222222222222
+          job-name: nightly-cpu
+          triage-verdict: '["not", "an", "object"]'
+          callback-url: http://127.0.0.1:8765/github/callback
+      - name: Assert callback sent without triage verdict
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: an invalid triage verdict must not fail the step"
+            exit 1
+          fi
+          cat /tmp/mock/requests/*.json
+          python3 - <<'EOF'
+          import glob, json, sys
+          files = sorted(glob.glob("/tmp/mock/requests/*.json"))
+          if len(files) != 1:
+              print(f"FAIL: expected exactly 1 callback request, got {len(files)}"); sys.exit(1)
+          w = json.load(open(files[0]))["body"]["workflow"]
+          if "triage_verdict" in w:
+              print("FAIL: invalid triage_verdict should have been dropped"); sys.exit(1)
+          if w["status"] != "completed":
+              print("FAIL: status mismatch"); sys.exit(1)
+          print("PASS")
+          EOF

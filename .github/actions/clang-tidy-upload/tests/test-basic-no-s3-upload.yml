@@ -1,0 +1,37 @@
+name: Test basic usage without S3 upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create dummy clang binaries
+        run: |
+          printf '#!/bin/sh\necho "fake clang-tidy %s"\n' "$RANDOM$RANDOM" > clang-tidy
+          printf '#!/bin/sh\necho "fake clang-format %s"\n' "$RANDOM$RANDOM" > clang-format
+          chmod +x clang-tidy clang-format
+          ls -l clang-tidy clang-format
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          platform: act-test-platform
+          version: 0.0.0-act-test
+          upload-to-s3: false
+      - name: Assert action ran (S3 steps skipped; GHA upload may be unavailable under act)
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+          for f in clang-tidy clang-format; do
+            if [ ! -f "$f" ]; then
+              echo "FAIL: $f was removed"
+              exit 1
+            fi
+          done
+          echo "PASS"

@@ -1,0 +1,50 @@
+name: Test basic usage (unreachable ClickHouse)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          repository: octocat/Hello-World
+          requires: '["pull", "trunk"]'
+          secret-bot-token: ${{ github.token }}
+          clickhouse-url: http://127.0.0.1:1
+          clickhouse-username: test-user
+          clickhouse-password: test-password
+      - name: Assert action ran (no green commit without ClickHouse, nothing pushed)
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          SHA: ${{ steps.action.outputs.latest_viable_sha }}
+          PUSH_RESULT: ${{ steps.action.outputs.push_result }}
+          PUSH_TIME: ${{ steps.action.outputs.time }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "latest_viable_sha: $SHA"
+          echo "push_result: $PUSH_RESULT"
+          echo "time: $PUSH_TIME"
+          if [ -d "$GITHUB_WORKSPACE/octocat/Hello-World/.git" ]; then
+            echo "INFO: target repository was checked out into octocat/Hello-World"
+          else
+            echo "INFO: target repository checkout directory not present"
+          fi
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -z "$SHA" ]; then
+              echo "FAIL: action succeeded but latest_viable_sha is empty"
+              exit 1
+            fi
+            echo "PASS: got latest_viable_sha '$SHA'"
+          elif [ "$OUTCOME" = "failure" ]; then
+            if [ -n "$PUSH_TIME" ]; then
+              echo "FAIL: push step should not run when fetching the green commit failed"
+              exit 1
+            fi
+            echo "PASS: action failed gracefully (ClickHouse unreachable / helper script unavailable)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

@@ -1,0 +1,74 @@
+name: Test valid metrics are extracted and uploaded
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI and write metrics file
+        run: |
+          mkdir -p /tmp/fakebin /tmp/claude-test
+          rm -f /tmp/aws-called /tmp/aws-uploaded.json /tmp/claude_usage.json
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-called
+          cp "$3" /tmp/aws-uploaded.json
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/aws
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+          cat > /tmp/claude-test/out.json <<'EOF'
+          [
+            {"type":"system","subtype":"init"},
+            {"type":"assistant","message":{"content":"hi"}},
+            {"type":"result","duration_ms":12345,"num_turns":7,"total_cost_usd":0.42,
+             "result":"long text here",
+             "usage":{"input_tokens":100,"output_tokens":200,"cache_read_input_tokens":300,"cache_creation_input_tokens":400},
+             "modelUsage":{"claude-sonnet-4":{"inputTokens":100}}}
+          ]
+          EOF
+      - id: action
+        uses: .
+        with:
+          metrics-file: /tmp/claude-test/out.json
+      - name: Assert payload and upload
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          REPO: ${{ github.repository }}
+        run: |
+          echo "outcome: $OUTCOME"
+          [ "$OUTCOME" = "success" ] || { echo "FAIL: expected success"; exit 1; }
+          [ -f /tmp/aws-called ] || { echo "FAIL: aws not called"; exit 1; }
+          ARGS="$(cat /tmp/aws-called)"
+          echo "aws args: $ARGS"
+          EXPECTED="s3 cp /tmp/claude_usage.json s3://ossci-raw-job-status/claude_code_usage/${REPO}/${RUN_ID}_${RUN_ATTEMPT}.json"
+          if [ "$ARGS" != "$EXPECTED" ]; then
+            echo "FAIL: expected args '$EXPECTED'"; exit 1
+          fi
+          P=/tmp/aws-uploaded.json
+          cat "$P"
+          check() {
+            actual="$(jq -r "$1" "$P")"
+            if [ "$actual" != "$2" ]; then
+              echo "FAIL: $1 = '$actual', expected '$2'"; exit 1
+            fi
+            echo "ok: $1 = $actual"
+          }
+          check '.duration_ms' 12345
+          check '.num_turns' 7
+          check '.total_cost_usd' 0.42
+          check '.input_tokens' 100
+          check '.output_tokens' 200
+          check '.cache_read_input_tokens' 300
+          check '.cache_creation_input_tokens' 400
+          check '.model' claude-sonnet-4
+          check '.pr_number' 0
+          check '.repo' "$REPO"
+          check '.event_name' workflow_dispatch
+          check '.run_id | type' number
+          check 'has("result")' false
+          check '.timestamp | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.000$")' true
+          echo "PASS"

@@ -1,0 +1,73 @@
+name: Test basic buildx invocation
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      FAKE_DOCKER_MODE: success
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          mkdir -p /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker.sh" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          rm -f /tmp/docker-calls.log /tmp/docker-build-count
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: |
+            ghcr.io/test/img:one, ghcr.io/test/img:two
+            ghcr.io/test/img:three
+          context: ./ctxdir
+          file: ./ctxdir/Custom.Dockerfile
+          target: runtime
+          build-args: |
+            FOO=bar
+            BAZ=qux
+          labels: |
+            org.opencontainers.image.title=test
+          cache-from: type=registry,ref=ghcr.io/test/img:cache
+          cache-to: type=inline
+          connect-delay: '0'
+      - name: Assert image output is first tag
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/test/img:one" ]; then
+            echo "FAIL: expected 'ghcr.io/test/img:one'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert docker invocations
+        run: |
+          cat /tmp/docker-calls.log
+          grep -q '^|buildx|create|--name|remote-buildkit|--driver|remote|--use|tcp://buildkitd-' /tmp/docker-calls.log || { echo "FAIL: buildx create not called"; exit 1; }
+          build="$(grep '^|buildx|build|' /tmp/docker-calls.log)"
+          [ "$(echo "$build" | wc -l)" -eq 1 ] || { echo "FAIL: expected exactly one build"; exit 1; }
+          case "$(uname -m)" in
+            aarch64|arm64) plat=linux/arm64 ;;
+            *) plat=linux/amd64 ;;
+          esac
+          for frag in \
+            "|--tag|ghcr.io/test/img:one|" \
+            "|--tag|ghcr.io/test/img:two|" \
+            "|--tag|ghcr.io/test/img:three|" \
+            "|--platform|${plat}|" \
+            "|--file|./ctxdir/Custom.Dockerfile|" \
+            "|--target|runtime|" \
+            "|--build-arg|FOO=bar|" \
+            "|--build-arg|BAZ=qux|" \
+            "|--label|org.opencontainers.image.title=test|" \
+            "|--cache-from|type=registry,ref=ghcr.io/test/img:cache|" \
+            "|--cache-to|type=inline|" \
+            "|--push|./ctxdir|"; do
+            if ! echo "$build" | grep -qF -- "$frag"; then
+              echo "FAIL: missing '$frag'"
+              exit 1
+            fi
+          done
+          echo "PASS"

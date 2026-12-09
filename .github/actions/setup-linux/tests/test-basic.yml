@@ -1,0 +1,125 @@
+name: Test basic (non-container runner) setup
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake EC2/AWS/docker tooling on PATH
+        run: |
+          set -e
+          rm -f /.inarc /.incontainer 2>/dev/null || true
+          FAKEBIN=/tmp/fakebin
+          mkdir -p "$FAKEBIN"
+          : > /tmp/docker-calls.log
+
+          cat > "$FAKEBIN/curl" <<'EOF'
+          #!/bin/sh
+          # Fake curl: never contact the EC2 metadata endpoint
+          echo "fake-metadata"
+          exit 0
+          EOF
+
+          cat > "$FAKEBIN/aws" <<'EOF'
+          #!/bin/sh
+          case "$*" in
+            *"sts get-caller-identity"*)
+              printf '{\n    "UserId": "AIDFAKE",\n    "Account": "123456789012",\n    "Arn": "arn:aws:iam::123456789012:user/fake"\n}\n'
+              ;;
+            *"ecr get-login-password"*)
+              echo "fake-ecr-password"
+              ;;
+            *) echo "unexpected aws call: $*" >&2; exit 1 ;;
+          esac
+          EOF
+
+          cat > "$FAKEBIN/docker" <<'EOF'
+          #!/bin/sh
+          echo "docker $*" >> /tmp/docker-calls.log
+          case "$1" in
+            login)
+              pw="$(cat)"
+              echo "password=$pw" >> /tmp/docker-calls.log
+              echo "Login Succeeded"
+              ;;
+            ps) ;;
+            stop) exit 1 ;;
+            *) ;;
+          esac
+          exit 0
+          EOF
+
+          cat > "$FAKEBIN/sudo" <<'EOF'
+          #!/bin/sh
+          exec "$@"
+          EOF
+
+          printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/systemctl"
+          printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/lspci"
+
+          chmod +x "$FAKEBIN"/*
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+
+      - id: action
+        uses: .
+
+      - name: Assert runner directories were exported and created
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          echo "RUNNER_DOCS_DIR=$RUNNER_DOCS_DIR"
+          for d in "$RUNNER_ARTIFACT_DIR" "$RUNNER_TEST_RESULTS_DIR" "$RUNNER_DOCS_DIR"; do
+            if [ -z "$d" ] || [ ! -d "$d" ]; then
+              echo "FAIL: directory '$d' missing"
+              exit 1
+            fi
+          done
+          if [ "$RUNNER_ARTIFACT_DIR" != "${RUNNER_TEMP}/artifacts" ]; then
+            echo "FAIL: unexpected RUNNER_ARTIFACT_DIR"
+            exit 1
+          fi
+          if [ "$RUNNER_TEST_RESULTS_DIR" != "${RUNNER_TEMP}/test-results" ]; then
+            echo "FAIL: unexpected RUNNER_TEST_RESULTS_DIR"
+            exit 1
+          fi
+          if [ "$RUNNER_DOCS_DIR" != "${RUNNER_TEMP}/docs" ]; then
+            echo "FAIL: unexpected RUNNER_DOCS_DIR"
+            exit 1
+          fi
+          echo "PASS"
+
+      - name: Assert github env file was preserved
+        run: |
+          F="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          echo "file: $F"
+          if [ ! -f "$F" ]; then
+            echo "FAIL: env file not found"
+            exit 1
+          fi
+          for p in '^GITHUB' '^CI' '^RUNNER'; do
+            if ! grep -q "$p" "$F"; then
+              echo "FAIL: no lines matching $p in env file"
+              exit 1
+            fi
+          done
+          echo "PASS"
+
+      - name: Assert docker login to ECR and cleanup happened
+        run: |
+          cat /tmp/docker-calls.log
+          if ! grep -q 'docker login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com' /tmp/docker-calls.log; then
+            echo "FAIL: ECR docker login not invoked as expected"
+            exit 1
+          fi
+          if ! grep -q 'password=fake-ecr-password' /tmp/docker-calls.log; then
+            echo "FAIL: ECR password not passed via stdin"
+            exit 1
+          fi
+          if ! grep -q 'docker system prune -af' /tmp/docker-calls.log; then
+            echo "FAIL: docker system prune not run on non-container runner"
+            exit 1
+          fi
+          echo "PASS"

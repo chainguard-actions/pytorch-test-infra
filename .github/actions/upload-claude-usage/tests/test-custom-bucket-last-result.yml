@@ -1,0 +1,61 @@
+name: Test custom bucket/prefix, last result wins, missing fields default
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI and write metrics file
+        run: |
+          mkdir -p /tmp/fakebin /tmp/claude-test
+          rm -f /tmp/aws-called /tmp/aws-uploaded.json /tmp/claude_usage.json
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-called
+          cp "$3" /tmp/aws-uploaded.json
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/aws
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+          cat > /tmp/claude-test/out.json <<'EOF'
+          [
+            {"type":"result","duration_ms":1,"num_turns":1,"modelUsage":{"old-model":{}}},
+            "a string",
+            {"type":"result","duration_ms":"999","num_turns":"abc","usage":{"input_tokens":5}}
+          ]
+          EOF
+      - id: action
+        uses: .
+        with:
+          metrics-file: /tmp/claude-test/out.json
+          s3-bucket: my-test-bucket
+          s3-prefix: my/prefix
+      - name: Assert payload and upload
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          [ "$OUTCOME" = "success" ] || { echo "FAIL: expected success"; exit 1; }
+          ARGS="$(cat /tmp/aws-called)"
+          echo "aws args: $ARGS"
+          case "$ARGS" in
+            "s3 cp /tmp/claude_usage.json s3://my-test-bucket/my/prefix/"*.json) ;;
+            *) echo "FAIL: unexpected S3 destination"; exit 1 ;;
+          esac
+          P=/tmp/aws-uploaded.json
+          cat "$P"
+          check() {
+            actual="$(jq -r "$1" "$P")"
+            if [ "$actual" != "$2" ]; then
+              echo "FAIL: $1 = '$actual', expected '$2'"; exit 1
+            fi
+            echo "ok: $1 = $actual"
+          }
+          check '.duration_ms' 999
+          check '.num_turns' 0
+          check '.total_cost_usd' 0
+          check '.input_tokens' 5
+          check '.output_tokens' 0
+          check '.model' ''
+          echo "PASS"

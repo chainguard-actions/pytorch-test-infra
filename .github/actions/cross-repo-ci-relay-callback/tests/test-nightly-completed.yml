@@ -1,0 +1,60 @@
+name: Test nightly completed callback
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC / relay mock
+        run: bash tests/fixtures/start_mock.sh 200
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: success
+          event-type: nightly
+          delivery-id: 0123456789abcdef0123456789abcdef01234567
+          test-results: '{"passed": 10, "failed": 1, "skipped": 2}'
+          artifact-url: https://example.com/artifacts/123
+          job-name: build-cpu
+          callback-url: http://127.0.0.1:8765/github/callback/
+      - name: Assert callback payload
+        run: |
+          ls -la /tmp/mock/requests
+          cat /tmp/mock/requests/*.json
+          python3 - <<'EOF'
+          import glob, json, sys
+          files = sorted(glob.glob("/tmp/mock/requests/*.json"))
+          def fail(msg):
+              print("FAIL:", msg); sys.exit(1)
+          if len(files) != 1:
+              fail(f"expected exactly 1 callback request, got {len(files)}")
+          req = json.load(open(files[0]))
+          if req["path"] != "/github/callback":
+              fail(f"unexpected path {req['path']!r}")
+          if req["authorization"] != "Bearer mock-oidc-token":
+              fail(f"unexpected Authorization header {req['authorization']!r}")
+          if req["content_type"] != "application/json":
+              fail(f"unexpected content type {req['content_type']!r}")
+          b = req["body"]
+          sha = "0123456789abcdef0123456789abcdef01234567"
+          if b.get("event_type") != "nightly": fail("event_type != nightly")
+          if b.get("delivery_id") != sha: fail("delivery_id mismatch")
+          if b["payload"]["head_sha"] != sha: fail("head_sha mismatch")
+          if b["payload"]["repository"]["full_name"] != "pytorch/pytorch": fail("repo mismatch")
+          w = b["workflow"]
+          if w["status"] != "completed": fail("status mismatch")
+          if w["conclusion"] != "success": fail("conclusion mismatch")
+          if w["schema_version"] != "1": fail("schema_version mismatch")
+          if w["job_name"] != "build-cpu": fail("job_name mismatch")
+          if w["name"] != "Test nightly completed callback": fail(f"workflow name mismatch {w['name']!r}")
+          if w["test_results"] != {"passed": 10, "failed": 1, "skipped": 2}: fail("test_results mismatch")
+          if w["artifact_url"] != "https://example.com/artifacts/123": fail("artifact_url mismatch")
+          if not w["started_at"] or not w["completed_at"]: fail("timestamps missing for self-report")
+          if not w["check_run_id"]: fail("check_run_id empty")
+          if "/actions/runs/" not in w["url"]: fail("workflow url malformed")
+          if "release_tag" in b: fail("release_tag should not be present for nightly")
+          if "triage_verdict" in w: fail("triage_verdict should not be present")
+          print("PASS")
+          EOF

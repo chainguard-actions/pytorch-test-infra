@@ -1,0 +1,36 @@
+name: Test linux export (no quotes)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Check out test-infra scripts into test-infra/
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: pytorch/test-infra
+          ref: main
+          path: test-infra
+      - name: Clean env file
+        run: rm -f "${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+      - id: action
+        uses: .
+        with:
+          binary-matrix: '{"python_version": "3.11", "gpu_arch_type": "cpu"}'
+          target-os: linux
+      - name: Assert exported variables
+        run: |
+          F="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          if [ ! -f "$F" ]; then echo "FAIL: $F not created"; exit 1; fi
+          echo "--- content ---"; cat "$F"
+          if ! grep -qiE '^(matrix_)?python_version=3\.11$' "$F"; then
+            echo "FAIL: expected unquoted [MATRIX_]PYTHON_VERSION=3.11"; exit 1
+          fi
+          if ! grep -qiE '^(matrix_)?gpu_arch_type=cpu$' "$F"; then
+            echo "FAIL: expected unquoted GPU_ARCH_TYPE=cpu"; exit 1
+          fi
+          if [ ! -f "${RUNNER_TEMP}/matrix_to_export.json" ]; then
+            echo "FAIL: matrix json not written"; exit 1
+          fi
+          echo "PASS"

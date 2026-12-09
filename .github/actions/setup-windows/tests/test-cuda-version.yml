@@ -1,0 +1,55 @@
+name: Test with a cuda version
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install shims for Windows-only tools (powershell, cygpath) and fast-fail EC2 metadata
+        run: |
+          SHIMS="$RUNNER_TEMP/shims"
+          mkdir -p "$SHIMS"
+          cat > "$SHIMS/powershell" <<'EOF'
+          #!/bin/sh
+          echo "fake powershell: $*"
+          exit 0
+          EOF
+          cat > "$SHIMS/cygpath" <<'EOF'
+          #!/bin/sh
+          echo "$1"
+          EOF
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+          cat > "$SHIMS/curl" <<EOF
+          #!/bin/sh
+          case "\$*" in
+            *169.254.169.254*) exit 7 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+          chmod +x "$SHIMS"/*
+          echo "$SHIMS" >> "$GITHUB_PATH"
+      - name: Pre-create artifact dir (mkdir -p must be idempotent)
+        run: mkdir -p "$RUNNER_TEMP/artifacts" && touch "$RUNNER_TEMP/artifacts/keep.txt"
+      - id: action
+        uses: .
+        with:
+          cuda-version: "12.4"
+      - name: Assert environment variables exported and existing content preserved
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          if [ "$RUNNER_ARTIFACT_DIR" != "$RUNNER_TEMP/artifacts" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR mismatch"
+            exit 1
+          fi
+          if [ ! -f "$RUNNER_ARTIFACT_DIR/keep.txt" ]; then
+            echo "FAIL: existing artifact dir contents lost"
+            exit 1
+          fi
+          if [ ! -d "$RUNNER_TEST_RESULTS_DIR" ]; then
+            echo "FAIL: test results dir missing"
+            exit 1
+          fi
+          echo "PASS"

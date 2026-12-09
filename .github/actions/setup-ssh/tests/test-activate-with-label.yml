@@ -1,0 +1,38 @@
+name: Test activate-with-label without label skips
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Seed existing authorized_keys
+        run: |
+          mkdir -p ~/.ssh
+          echo "ssh-ed25519 AAAAEXISTINGKEY existing@test" > ~/.ssh/authorized_keys
+      - id: action
+        uses: .
+        with:
+          github-secret: ${{ github.token }}
+          activate-with-label: "true"
+          label: "with-ssh"
+          remove-existing-keys: "true"
+          fail-silently: "true"
+      - name: Assert action succeeded
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert keys untouched (no PR label on workflow_dispatch)
+        run: |
+          cat ~/.ssh/authorized_keys || true
+          if ! grep -q "AAAAEXISTINGKEY" ~/.ssh/authorized_keys; then
+            echo "FAIL: authorized_keys was modified although label is not applied"
+            exit 1
+          fi
+          echo "PASS"

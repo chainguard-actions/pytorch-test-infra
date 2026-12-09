@@ -1,0 +1,39 @@
+name: Test cache miss runs script
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare env file and script
+        run: |
+          mkdir -p "$RUNNER_TEMP/act-test"
+          echo 'true' > "$RUNNER_TEMP/act-test/build_env.sh"
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/act-test/build_env.sh" >> "$GITHUB_ENV"
+          echo "CONDA_RUN=" >> "$GITHUB_ENV"
+          echo "MARKER=$RUNNER_TEMP/act-test/cache.txt" >> "$GITHUB_ENV"
+          echo "UNIQUE_KEY=act-test-$(date +%s)-$RANDOM-$RANDOM" >> "$GITHUB_ENV"
+          mkdir -p act-cache-dir
+          cat > test-script-cache.sh <<'EOF'
+          echo "built" > act-cache-dir/out.txt
+          echo "ran" > "${MARKER}"
+          EOF
+      - id: action
+        uses: .
+        with:
+          cache-path: act-cache-dir
+          cache-key: ${{ env.UNIQUE_KEY }}
+          script: test-script-cache.sh
+      - name: Assert script ran on cache miss
+        run: |
+          cat "$MARKER" || { echo "FAIL: marker not created"; exit 1; }
+          if [ "$(cat "$MARKER")" != "ran" ]; then
+            echo "FAIL: script did not run on cache miss"
+            exit 1
+          fi
+          if [ ! -f act-cache-dir/out.txt ]; then
+            echo "FAIL: script output missing"
+            exit 1
+          fi
+          echo "PASS"

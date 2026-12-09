@@ -1,0 +1,81 @@
+name: Test container runner (/.incontainer present)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake tooling and mark as container runner
+        run: |
+          set -e
+          touch /.incontainer 2>/dev/null || sudo touch /.incontainer
+          FAKEBIN=/tmp/fakebin
+          mkdir -p "$FAKEBIN"
+          : > /tmp/docker-calls.log
+
+          cat > "$FAKEBIN/curl" <<'EOF'
+          #!/bin/sh
+          echo "fake-metadata"
+          exit 0
+          EOF
+
+          cat > "$FAKEBIN/aws" <<'EOF'
+          #!/bin/sh
+          case "$*" in
+            *"sts get-caller-identity"*)
+              printf '{\n    "UserId": "AIDFAKE",\n    "Account": "123456789012",\n    "Arn": "arn:aws:iam::123456789012:user/fake"\n}\n'
+              ;;
+            *"ecr get-login-password"*)
+              echo "fake-ecr-password"
+              ;;
+            *) echo "unexpected aws call: $*" >&2; exit 1 ;;
+          esac
+          EOF
+
+          cat > "$FAKEBIN/docker" <<'EOF'
+          #!/bin/sh
+          echo "docker $*" >> /tmp/docker-calls.log
+          case "$1" in
+            login) cat >/dev/null; echo "Login Succeeded" ;;
+          esac
+          exit 0
+          EOF
+
+          cat > "$FAKEBIN/sudo" <<'EOF'
+          #!/bin/sh
+          exec "$@"
+          EOF
+
+          printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/systemctl"
+          printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/lspci"
+
+          chmod +x "$FAKEBIN"/*
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+
+      - id: action
+        uses: .
+
+      - name: Assert container-runner behaviour
+        run: |
+          cat /tmp/docker-calls.log
+          if ! grep -q 'docker login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com' /tmp/docker-calls.log; then
+            echo "FAIL: ECR docker login not invoked"
+            exit 1
+          fi
+          if grep -q 'system prune' /tmp/docker-calls.log; then
+            echo "FAIL: docker prune must be skipped in a container runner"
+            exit 1
+          fi
+          echo "GPU_FLAG='${GPU_FLAG:-}'"
+          if ! compgen -G "/dev/nvidia[0-9]" >/dev/null && [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG set without NVIDIA device"
+            exit 1
+          fi
+          if [ -z "$RUNNER_ARTIFACT_DIR" ] || [ ! -d "$RUNNER_ARTIFACT_DIR" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR not set/created"
+            exit 1
+          fi
+          echo "PASS"

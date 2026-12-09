@@ -1,0 +1,55 @@
+name: Test full registry-prefixed image name is passed through
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      AWS_EC2_METADATA_DISABLED: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - run: chmod +x tests/fixtures/docker/build.sh && rm -f /tmp/calc-docker-build-args.txt
+      - name: Install fake aws/docker CLIs (no AWS credentials or registry under act)
+        run: |
+          mkdir -p /tmp/fakebin
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          case "$*" in
+            *ecr*get-login-password*) echo "fake-password"; exit 0 ;;
+          esac
+          exit 1
+          EOF
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/bin/sh
+          if [ "$1" = "login" ]; then cat >/dev/null; echo "Login Succeeded"; exit 0; fi
+          if [ -x /usr/bin/docker ]; then exec /usr/bin/docker "$@"; fi
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/aws /tmp/fakebin/docker
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image-name: example.registry.local/myrepo/test-image:abc123
+          docker-build-dir: tests/fixtures/docker
+          docker-registry: example.registry.local
+          repo-name: myrepo
+          always-rebuild: "true"
+      - name: Assert docker-image output unchanged
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "example.registry.local/myrepo/test-image:abc123" ]; then
+            echo "FAIL: expected full name to be passed through"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert build script was invoked with the image tag
+        run: |
+          cat /tmp/calc-docker-build-args.txt || { echo "FAIL: build script not run"; exit 1; }
+          ARGS="$(cat /tmp/calc-docker-build-args.txt)"
+          case "$ARGS" in
+            *"test-image -t example.registry.local/myrepo/test-image:abc123") echo "PASS" ;;
+            *) echo "FAIL: unexpected build args '$ARGS'"; exit 1 ;;
+          esac

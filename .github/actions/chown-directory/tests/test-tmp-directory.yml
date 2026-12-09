@@ -1,0 +1,31 @@
+name: Test chown of a directory outside the workspace
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare directory
+        run: |
+          mkdir -p /tmp/chown-test-dir
+          echo data > /tmp/chown-test-dir/a.txt
+      - id: action
+        uses: .
+        with:
+          directory: /tmp/chown-test-dir
+          ALPINE_IMAGE: alpine:3.20
+      - name: Assert step succeeded
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          if [ ! -f /tmp/chown-test-dir/a.txt ]; then
+            echo "FAIL: file missing after chown"
+            exit 1
+          fi
+          echo "PASS"

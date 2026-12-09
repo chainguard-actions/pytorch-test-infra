@@ -1,0 +1,45 @@
+name: Test unparseable metrics file is skipped
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI and write bad metrics file
+        run: |
+          mkdir -p /tmp/fakebin /tmp/claude-test
+          rm -f /tmp/aws-called /tmp/claude_usage.json
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-called
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/aws
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+          printf '[{"type":"result","duration_ms": 12' > /tmp/claude-test/bad.json
+          printf '{"type":"result","duration_ms":5}' > /tmp/claude-test/not-array.json
+      - id: truncated
+        uses: .
+        with:
+          metrics-file: /tmp/claude-test/bad.json
+      - id: notarray
+        uses: .
+        with:
+          metrics-file: /tmp/claude-test/not-array.json
+      - name: Assert upload was skipped
+        env:
+          OUTCOME1: ${{ steps.truncated.outcome }}
+          OUTCOME2: ${{ steps.notarray.outcome }}
+        run: |
+          echo "outcomes: $OUTCOME1 $OUTCOME2"
+          if [ "$OUTCOME1" != "success" ] || [ "$OUTCOME2" != "success" ]; then
+            echo "FAIL: expected success"; exit 1
+          fi
+          if [ -f /tmp/aws-called ]; then
+            echo "FAIL: aws should not be called"; cat /tmp/aws-called; exit 1
+          fi
+          if [ -f /tmp/claude_usage.json ]; then
+            echo "FAIL: payload should not be written"; exit 1
+          fi
+          echo "PASS"

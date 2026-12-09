@@ -1,0 +1,71 @@
+name: Test long python version is shortened in artifact name
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      REPOSITORY: pytorch/test-infra
+      REF: feature/some/branch
+      PACKAGE_TYPE: wheel
+      PYTHON_VERSION: "3.12"
+      CU_VERSION: cpu
+      GPU_ARCH_VERSION: cpu
+      ARCH: x86_64
+      PLATFORM: linux
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Check out test-infra for pkg-helpers
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: pytorch/test-infra
+          ref: main
+          path: test-infra
+      - name: Pre-create stale repository dir (should be removed by action)
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/pytorch/test-infra"
+          echo stale > "$GITHUB_WORKSPACE/pytorch/test-infra/STALE_MARKER"
+      - id: action
+        uses: .
+        with:
+          repository: pytorch/test-infra
+          ref: main
+          submodules: "false"
+          setup-miniconda: "true"
+          python-version: "3.12.4"
+          cuda-version: cpu
+          arch: x86_64
+      - name: Assert stale dir was cleaned and repo checked out
+        run: |
+          if [ -f "$GITHUB_WORKSPACE/pytorch/test-infra/STALE_MARKER" ]; then
+            echo "FAIL: stale marker still present"
+            exit 1
+          fi
+          if [ ! -d "$GITHUB_WORKSPACE/pytorch/test-infra/tools" ]; then
+            echo "FAIL: repo not checked out"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert ARTIFACT_NAME uses short python version and replaces slashes
+        run: |
+          echo "ARTIFACT_NAME: ${ARTIFACT_NAME:-}"
+          if [ "${ARTIFACT_NAME:-}" != "pytorch_test-infra_feature_some_branch_3.12_cpu_x86_64" ]; then
+            echo "FAIL: unexpected ARTIFACT_NAME"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert conda env has python 3.12
+        shell: bash -l {0}
+        run: |
+          echo "CONDA_ENV: ${CONDA_ENV:-}"
+          if [ -z "${CONDA_ENV:-}" ] || [ ! -d "$CONDA_ENV" ]; then
+            echo "FAIL: CONDA_ENV missing"
+            exit 1
+          fi
+          PYV="$(${CONDA_RUN} python -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')"
+          echo "python in env: $PYV"
+          if [ "$PYV" != "3.12.4" ]; then
+            echo "FAIL: expected python 3.12.4"
+            exit 1
+          fi
+          echo "PASS"

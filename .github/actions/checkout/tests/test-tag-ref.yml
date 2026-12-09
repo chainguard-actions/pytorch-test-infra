@@ -1,0 +1,36 @@
+name: Test checkout of a specific tag
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: v4.1.0
+          path: tag-target
+      - name: Assert tag commit checked out
+        env:
+          COMMIT: ${{ steps.action.outputs.commit }}
+        run: |
+          DIR="$GITHUB_WORKSPACE/tag-target"
+          echo "commit output: $COMMIT"
+          if [ ! -f "$DIR/action.yml" ]; then
+            echo "FAIL: action.yml missing"
+            exit 1
+          fi
+          HEAD_SHA="$(git -C "$DIR" rev-parse HEAD)"
+          echo "HEAD: $HEAD_SHA"
+          # v4.1.0 of actions/checkout is commit 8ade135a41bc03ea155e62e844d188df1ea18608
+          if [ "$HEAD_SHA" != "8ade135a41bc03ea155e62e844d188df1ea18608" ]; then
+            echo "FAIL: HEAD does not match v4.1.0 commit"
+            exit 1
+          fi
+          if [ -n "$COMMIT" ] && [ "$COMMIT" != "$HEAD_SHA" ]; then
+            echo "FAIL: commit output mismatch"
+            exit 1
+          fi
+          echo "PASS"

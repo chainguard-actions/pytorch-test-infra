@@ -1,0 +1,39 @@
+name: Test triage verdict attached to callback
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC / relay mock
+        run: bash tests/fixtures/start_mock.sh 200
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: failure
+          event-type: periodic
+          delivery-id: 1111111111111111111111111111111111111111
+          job-name: periodic-xpu
+          triage-verdict: '{"schema_version": 1, "category": "upstream", "confidence": "high", "summary": "aten::foo lost its out= overload"}'
+          callback-url: http://127.0.0.1:8765/github/callback
+      - name: Assert triage verdict forwarded
+        run: |
+          cat /tmp/mock/requests/*.json
+          python3 - <<'EOF'
+          import glob, json, sys
+          files = sorted(glob.glob("/tmp/mock/requests/*.json"))
+          def fail(msg):
+              print("FAIL:", msg); sys.exit(1)
+          if len(files) != 1:
+              fail(f"expected exactly 1 callback request, got {len(files)}")
+          b = json.load(open(files[0]))["body"]
+          if b.get("event_type") != "periodic": fail("event_type != periodic")
+          tv = b["workflow"].get("triage_verdict")
+          if not isinstance(tv, dict): fail(f"triage_verdict missing: {tv!r}")
+          if tv.get("category") != "upstream" or tv.get("confidence") != "high":
+              fail(f"triage_verdict mismatch {tv!r}")
+          if tv.get("schema_version") != 1: fail("schema_version mismatch")
+          print("PASS")
+          EOF

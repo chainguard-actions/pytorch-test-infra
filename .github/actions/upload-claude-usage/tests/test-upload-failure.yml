@@ -1,0 +1,35 @@
+name: Test S3 upload failure is best-effort
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install failing fake aws CLI and write metrics file
+        run: |
+          mkdir -p /tmp/fakebin /tmp/claude-test
+          rm -f /tmp/aws-called /tmp/claude_usage.json
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-called
+          echo "upload failed: access denied" >&2
+          exit 1
+          EOF
+          chmod +x /tmp/fakebin/aws
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+          echo '[{"type":"result","duration_ms":10,"num_turns":2}]' > /tmp/claude-test/out.json
+      - id: action
+        uses: .
+        with:
+          metrics-file: /tmp/claude-test/out.json
+      - name: Assert step still succeeded
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          [ "$OUTCOME" = "success" ] || { echo "FAIL: expected success"; exit 1; }
+          [ -f /tmp/aws-called ] || { echo "FAIL: aws not called"; exit 1; }
+          [ -f /tmp/claude_usage.json ] || { echo "FAIL: payload not written"; exit 1; }
+          jq -e '.duration_ms == 10 and .num_turns == 2' /tmp/claude_usage.json || { echo "FAIL: bad payload"; cat /tmp/claude_usage.json; exit 1; }
+          echo "PASS"

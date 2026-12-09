@@ -1,0 +1,40 @@
+name: Test basic chown with public alpine image
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare directory
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/chown-target/nested"
+          echo hello > "$GITHUB_WORKSPACE/chown-target/file.txt"
+          echo world > "$GITHUB_WORKSPACE/chown-target/nested/inner.txt"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ github.workspace }}/chown-target
+          ALPINE_IMAGE: alpine:3.20
+      - name: Assert step succeeded and files still owned by current user
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          for f in "$GITHUB_WORKSPACE/chown-target/file.txt" "$GITHUB_WORKSPACE/chown-target/nested/inner.txt"; do
+            if [ ! -f "$f" ]; then
+              echo "FAIL: $f missing"
+              exit 1
+            fi
+            owner="$(stat -c '%u:%g' "$f")"
+            echo "$f owner: $owner (me: $(id -u):$(id -g))"
+            if [ "$owner" != "$(id -u):$(id -g)" ]; then
+              echo "FAIL: unexpected owner"
+              exit 1
+            fi
+          done
+          echo "PASS"

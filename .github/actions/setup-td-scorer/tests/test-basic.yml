@@ -1,0 +1,61 @@
+name: Test basic setup of TD scorer
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure a tools/torchci package exists in the workspace
+        run: |
+          if [ -f tools/torchci/requirements.txt ]; then
+            echo "Using real tools/torchci from repository"
+            exit 0
+          fi
+          echo "Creating minimal tools/torchci fixture package"
+          mkdir -p tools/torchci/torchci_fixture
+          cat > tools/torchci/requirements.txt <<'EOF'
+          # minimal requirements for test fixture
+          six
+          EOF
+          cat > tools/torchci/pyproject.toml <<'EOF'
+          [build-system]
+          requires = ["setuptools>=61"]
+          build-backend = "setuptools.build_meta"
+
+          [project]
+          name = "torchci-fixture"
+          version = "0.0.1"
+
+          [tool.setuptools]
+          packages = ["torchci_fixture"]
+          EOF
+          echo 'VALUE = "fixture-ok"' > tools/torchci/torchci_fixture/__init__.py
+          echo "fixture" > .torchci-fixture-marker
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          VER="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $VER"
+          if [ "$VER" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert requirements and package installed
+        run: |
+          if [ -f .torchci-fixture-marker ]; then
+            python -c 'import six; print("six", six.__version__)' || { echo "FAIL: requirement six not installed"; exit 1; }
+            OUT="$(python -c 'import torchci_fixture; print(torchci_fixture.VALUE)')"
+            echo "import result: $OUT"
+            if [ "$OUT" != "fixture-ok" ]; then
+              echo "FAIL: editable package not importable"
+              exit 1
+            fi
+            python -m pip show torchci-fixture || { echo "FAIL: package not shown by pip"; exit 1; }
+          else
+            python -m pip list
+            python -m pip list 2>/dev/null | grep -i torchci || { echo "FAIL: torchci package not installed"; exit 1; }
+          fi
+          echo "PASS"

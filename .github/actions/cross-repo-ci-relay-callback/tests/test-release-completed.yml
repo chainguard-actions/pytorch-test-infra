@@ -1,0 +1,43 @@
+name: Test release completed callback
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC / relay mock
+        run: bash tests/fixtures/start_mock.sh 200
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: failure
+          event-type: release
+          delivery-id: fedcba9876543210fedcba9876543210fedcba98
+          release-tag: v2.9.0-rc3
+          failed-tests-detail: '[{"name":"test_foo","classname":"TestBar","message":"AssertionError"}]'
+          job-name: release-npu
+          callback-url: http://127.0.0.1:8765/github/callback
+      - name: Assert callback payload
+        run: |
+          cat /tmp/mock/requests/*.json
+          python3 - <<'EOF'
+          import glob, json, sys
+          files = sorted(glob.glob("/tmp/mock/requests/*.json"))
+          def fail(msg):
+              print("FAIL:", msg); sys.exit(1)
+          if len(files) != 1:
+              fail(f"expected exactly 1 callback request, got {len(files)}")
+          b = json.load(open(files[0]))["body"]
+          if b.get("event_type") != "release": fail("event_type != release")
+          if b.get("release_tag") != "v2.9.0-rc3": fail(f"release_tag mismatch {b.get('release_tag')!r}")
+          if b.get("delivery_id") != "fedcba9876543210fedcba9876543210fedcba98": fail("delivery_id mismatch")
+          w = b["workflow"]
+          if w["conclusion"] != "failure": fail("conclusion mismatch")
+          if w["job_name"] != "release-npu": fail("job_name mismatch")
+          ftd = w.get("failed_tests_detail")
+          if not isinstance(ftd, list) or len(ftd) != 1 or ftd[0]["name"] != "test_foo":
+              fail(f"failed_tests_detail mismatch {ftd!r}")
+          print("PASS")
+          EOF

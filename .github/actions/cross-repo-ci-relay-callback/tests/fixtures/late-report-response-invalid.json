@@ -1,0 +1,1 @@
+{"status": "ok", "results": [{"result": "attached", "job_name": "build-npu", "delivery_id": "abc123"}, {"result": "invalid", "job_name": "build-cpu", "delivery_id": "abc123", "detail": "bad verdict"}]}
