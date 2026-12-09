@@ -1,0 +1,84 @@
+name: Test basic nightly commit creation
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up a local fake remote and redirect github URL to it
+        run: |
+          set -e
+          REMOTE=/tmp/fake-remote
+          WORK=/tmp/fake-work
+          rm -rf "$REMOTE" "$WORK"
+          git init --bare "$REMOTE"
+          git init "$WORK"
+          cd "$WORK"
+          git config user.email "test@example.com"
+          git config user.name "Test User"
+          git checkout -b main
+          echo "nightly base" > file.txt
+          git add file.txt
+          git commit -m "nightly base"
+          git push "$REMOTE" main:nightly
+          echo "main content" > file.txt
+          echo "more" > other.txt
+          git add file.txt other.txt
+          git commit -m "main commit"
+          git push "$REMOTE" main:main
+          echo "OLD_NIGHTLY=$(git --git-dir="$REMOTE" rev-parse refs/heads/nightly)" >> "$GITHUB_ENV"
+          echo "MAIN_SHA=$(git --git-dir="$REMOTE" rev-parse refs/heads/main)" >> "$GITHUB_ENV"
+          echo "MAIN_TREE=$(git --git-dir="$REMOTE" rev-parse 'refs/heads/main^{tree}')" >> "$GITHUB_ENV"
+          # Redirect the GitHub URL for the fake repo to the local bare repo
+          git config --global url."file://$REMOTE".insteadOf "https://github.com/fake-owner/fake-repo"
+          git config --global --add url."file://$REMOTE".insteadOf "https://github.com/fake-owner/fake-repo.git"
+          git config --global --get-all url."file://$REMOTE".insteadOf
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+          repository: fake-owner/fake-repo
+          ref: main
+          path: nightly-checkout
+      - name: Assert checkout landed in the path subdirectory
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/nightly-checkout/other.txt" ]; then
+            echo "FAIL: checked-out file not found under nightly-checkout"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert nightly branch was updated with a nightly release commit
+        run: |
+          REMOTE=/tmp/fake-remote
+          NEW_NIGHTLY=$(git --git-dir="$REMOTE" rev-parse refs/heads/nightly)
+          echo "old nightly: $OLD_NIGHTLY"
+          echo "new nightly: $NEW_NIGHTLY"
+          if [ "$NEW_NIGHTLY" = "$OLD_NIGHTLY" ]; then
+            echo "FAIL: nightly branch was not updated"
+            exit 1
+          fi
+          PARENT=$(git --git-dir="$REMOTE" rev-parse "${NEW_NIGHTLY}^")
+          echo "parent: $PARENT"
+          if [ "$PARENT" != "$OLD_NIGHTLY" ]; then
+            echo "FAIL: new nightly commit parent should be the old nightly"
+            exit 1
+          fi
+          TREE=$(git --git-dir="$REMOTE" rev-parse "${NEW_NIGHTLY}^{tree}")
+          echo "tree: $TREE (main tree: $MAIN_TREE)"
+          if [ "$TREE" != "$MAIN_TREE" ]; then
+            echo "FAIL: nightly tree should match main tree"
+            exit 1
+          fi
+          MSG=$(git --git-dir="$REMOTE" log -1 --format=%s "$NEW_NIGHTLY")
+          echo "message: $MSG"
+          TODAY=$(date +"%Y-%m-%d")
+          case "$MSG" in
+            *"nightly release (${MAIN_SHA})"*) ;;
+            *) echo "FAIL: message should reference main sha"; exit 1 ;;
+          esac
+          if ! echo "$MSG" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2} nightly release'; then
+            echo "FAIL: message should start with a date"
+            exit 1
+          fi
+          echo "PASS (today: $TODAY)"

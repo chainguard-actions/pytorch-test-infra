@@ -1,0 +1,23 @@
+name: Test is_windows enabled (no strict mode)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare build env file (CONDA_RUN intentionally unset)
+        run: |
+          echo 'export MARKER_VALUE=hello-windows' > "$RUNNER_TEMP/build_env.sh"
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/build_env.sh" >> "$GITHUB_ENV"
+          echo "OUTPUT_FILE=$RUNNER_TEMP/out-win.txt" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          script: tests/fixtures/script.sh
+          is_windows: enabled
+      - name: Assert script ran
+        run: |
+          cat "$OUTPUT_FILE" || { echo "FAIL: output file missing"; exit 1; }
+          grep -qx 'marker=hello-windows' "$OUTPUT_FILE" || { echo "FAIL: marker wrong"; exit 1; }
+          echo "PASS"

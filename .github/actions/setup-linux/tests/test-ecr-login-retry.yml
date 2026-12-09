@@ -1,0 +1,69 @@
+name: Test ECR get-login-password is retried on transient failure
+on:
+  workflow_dispatch:
+env:
+  CI: "true"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fakes (aws ecr fails on first call)
+        run: |
+          set -eu
+          rm -f /.inarc /.incontainer 2>/dev/null || sudo rm -f /.inarc /.incontainer 2>/dev/null || true
+          FB="$RUNNER_TEMP/fakebin"
+          LOG="$RUNNER_TEMP/fakelog"
+          rm -rf "$FB" "$LOG"; mkdir -p "$FB" "$LOG"
+          cat > "$FB/curl" <<EOF
+          #!/bin/bash
+          case "\$*" in
+            *api/token*) echo "faketoken" ;;
+            *meta-data/*) echo "fake-value" ;;
+            *) exit 22 ;;
+          esac
+          EOF
+          cat > "$FB/aws" <<EOF
+          #!/bin/bash
+          echo "aws \$*" >> "$LOG/aws.log"
+          case "\$1 \$2" in
+            "sts get-caller-identity")
+              printf '{\n    "Account": "111122223333",\n}\n' ;;
+            "ecr get-login-password")
+              if [ ! -f "$LOG/ecr-failed-once" ]; then
+                touch "$LOG/ecr-failed-once"
+                echo "transient error" >&2
+                exit 1
+              fi
+              echo "retry-password" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+          cat > "$FB/docker" <<EOF
+          #!/bin/bash
+          echo "docker \$*" >> "$LOG/docker.log"
+          [ "\$1" = login ] && cat > "$LOG/docker-login-stdin"
+          exit 0
+          EOF
+          cat > "$FB/sudo" <<'EOF'
+          #!/bin/bash
+          exec "$@"
+          EOF
+          printf '#!/bin/bash\nexit 0\n' > "$FB/lspci"
+          printf '#!/bin/bash\nexit 0\n' > "$FB/systemctl"
+          chmod +x "$FB"/*
+          echo "$FB" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert retry happened and login succeeded
+        run: |
+          LOG="$RUNNER_TEMP/fakelog"
+          cat "$LOG/aws.log"
+          COUNT=$(grep -c "ecr get-login-password" "$LOG/aws.log")
+          echo "get-login-password calls: $COUNT"
+          if [ "$COUNT" -lt 2 ]; then echo "FAIL: expected a retry"; exit 1; fi
+          grep -q "password-stdin 111122223333.dkr.ecr.us-east-1.amazonaws.com" "$LOG/docker.log" || { echo "FAIL: docker login registry wrong"; exit 1; }
+          STDIN="$(cat "$LOG/docker-login-stdin")"
+          echo "stdin: $STDIN"
+          [ "$STDIN" = "retry-password" ] || { echo "FAIL: expected retried password"; exit 1; }
+          echo "PASS"

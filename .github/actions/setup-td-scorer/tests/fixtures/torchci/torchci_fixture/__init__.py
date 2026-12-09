@@ -1,0 +1,1 @@
+VALUE = "td-scorer-fixture"

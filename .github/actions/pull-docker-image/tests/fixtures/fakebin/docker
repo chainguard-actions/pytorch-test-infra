@@ -1,0 +1,37 @@
+#!/bin/sh
+# Fake docker CLI: records every call and simulates behavior driven by env vars.
+LOG="${FAKE_DOCKER_LOG:-/tmp/fake-docker-calls.log}"
+echo "docker $*" >> "$LOG"
+case "$1" in
+  login)
+    pw=$(cat)
+    echo "login-password:$pw" >> "$LOG"
+    if [ "${FAKE_DOCKER_LOGIN_FAIL:-0}" = "1" ]; then
+      echo "Error: login failed" >&2
+      exit 1
+    fi
+    echo "Login Succeeded"
+    exit 0
+    ;;
+  manifest)
+    echo '{"config":{"size":1048576},"layers":[{"size":1048576},{"size":2097152}]}'
+    exit 0
+    ;;
+  inspect)
+    if [ "${FAKE_DOCKER_IMAGE_LOCAL:-0}" = "1" ]; then
+      echo '[{}]'
+      exit 0
+    fi
+    echo "Error: No such image" >&2
+    exit 1
+    ;;
+  pull)
+    if [ "${FAKE_DOCKER_PULL_FAIL:-0}" = "1" ]; then
+      echo "Error: pull failed" >&2
+      exit 1
+    fi
+    echo "Pulled $2"
+    exit 0
+    ;;
+esac
+exit 0

@@ -1,0 +1,40 @@
+name: Test invalid triage verdict is ignored
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:18109/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: dummy-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock relay / OIDC server
+        run: |
+          rm -rf /tmp/relay18109
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18109 ok /tmp/relay18109 > /tmp/relay18109.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:18109/health && break; sleep 1; done
+          curl -sf http://127.0.0.1:18109/health || { cat /tmp/relay18109.log; exit 1; }
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: success
+          event-type: nightly
+          delivery-id: 2222222222222222222222222222222222222222
+          triage-verdict: '["not", "an", "object"]'
+          callback-url: http://127.0.0.1:18109/github/callback
+      - name: Assert verdict dropped but callback sent
+        run: |
+          test -f /tmp/relay18109/request-1.json || { cat /tmp/relay18109.log; echo "FAIL: no request recorded"; exit 1; }
+          cat /tmp/relay18109/request-1.json; echo
+          python3 - <<'EOF'
+          import json, sys
+          p = json.load(open("/tmp/relay18109/request-1.json"))
+          w = p["workflow"]
+          if "triage_verdict" in w:
+              print("FAIL: invalid triage verdict should be dropped"); sys.exit(1)
+          if w["status"] != "completed" or w["conclusion"] != "success":
+              print("FAIL: wrong status/conclusion"); sys.exit(1)
+          print("PASS")
+          EOF

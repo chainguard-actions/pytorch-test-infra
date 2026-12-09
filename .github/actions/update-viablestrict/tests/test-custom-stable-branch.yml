@@ -1,0 +1,57 @@
+name: Test custom stable branch is never pushed without a viable sha
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          repository: actions/hello-world-javascript-action
+          stable-branch: act-test/viable-strict
+          requires: '["build"]'
+          secret-bot-token: ${{ secrets.GITHUB_TOKEN }}
+          clickhouse-url: http://127.0.0.1:1
+          clickhouse-username: nobody
+          clickhouse-password: nothing
+          test-infra-ref: main
+      - name: Assert outcome
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          SHA: ${{ steps.action.outputs.latest_viable_sha }}
+          PUSH: ${{ steps.action.outputs.push_result }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "sha: $SHA"
+          echo "push_result: $PUSH"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -z "$SHA" ]; then
+              echo "FAIL: success with empty sha"
+              exit 1
+            fi
+            echo "PASS"
+          elif [ "$OUTCOME" = "failure" ]; then
+            if [ -n "$PUSH" ]; then
+              echo "FAIL: push attempted despite failed lookup"
+              exit 1
+            fi
+            echo "PASS: failed gracefully without pushing"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+      - name: Assert custom branch was not created locally or remotely tracked
+        run: |
+          DIR="$GITHUB_WORKSPACE/actions/hello-world-javascript-action"
+          if [ ! -d "$DIR/.git" ]; then
+            echo "FAIL: checkout missing at $DIR"
+            exit 1
+          fi
+          if git -C "$DIR" branch -a | grep -q 'act-test/viable-strict'; then
+            echo "FAIL: custom stable branch unexpectedly exists"
+            exit 1
+          fi
+          echo "PASS"

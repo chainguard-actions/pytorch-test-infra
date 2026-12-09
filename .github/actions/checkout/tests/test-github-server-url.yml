@@ -1,0 +1,44 @@
+name: Test explicit github-server-url
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: main
+          path: server-url-target
+          github-server-url: https://github.com
+      - name: Assert files checked out
+        run: |
+          ls -la "$GITHUB_WORKSPACE/server-url-target" || true
+          if [ ! -f "$GITHUB_WORKSPACE/server-url-target/action.yml" ]; then
+            echo "FAIL: action.yml not found"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert origin uses the given server URL
+        working-directory: server-url-target
+        run: |
+          URL=$(git remote get-url origin)
+          echo "origin: $URL"
+          case "$URL" in
+            https://github.com/actions/checkout*) echo "PASS" ;;
+            *) echo "FAIL: unexpected origin URL"; exit 1 ;;
+          esac
+      - name: Assert commit output matches HEAD
+        working-directory: server-url-target
+        env:
+          COMMIT: ${{ steps.action.outputs.commit }}
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          echo "HEAD: $HEAD_SHA commit: $COMMIT"
+          if [ -n "$COMMIT" ] && [ "$COMMIT" != "$HEAD_SHA" ]; then
+            echo "FAIL: commit output does not match HEAD"
+            exit 1
+          fi
+          echo "PASS"

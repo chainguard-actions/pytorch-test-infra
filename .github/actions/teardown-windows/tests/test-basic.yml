@@ -1,0 +1,48 @@
+name: Test basic usage (both teardown steps run via powershell)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install recording powershell shim (Linux runner has no Windows powershell)
+        run: |
+          mkdir -p /tmp/ps-bin /tmp/ps-log
+          rm -f /tmp/ps-log/* /tmp/ps-fail-first
+          cat > /tmp/ps-bin/powershell <<'EOF'
+          #!/bin/bash
+          log=/tmp/ps-log
+          mkdir -p "$log"
+          n=$(ls "$log" | grep -c '^args-' || true)
+          echo "$*" > "$log/args-$n"
+          f=$(echo "$*" | grep -oE "[^' \"]+\.ps1" | head -1)
+          if [ -z "$f" ] || [ ! -f "$f" ]; then
+            for a in "$@"; do [ -f "$a" ] && f="$a"; done
+          fi
+          if [ -n "$f" ] && [ -f "$f" ]; then cp "$f" "$log/script-$n.ps1"; fi
+          if [ "$n" = "0" ] && [ -f /tmp/ps-fail-first ]; then
+            echo "shim: simulated failure of first step"
+            exit 1
+          fi
+          exit 0
+          EOF
+          chmod +x /tmp/ps-bin/powershell
+          echo "/tmp/ps-bin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert both powershell steps ran with expected scripts
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          ls -la /tmp/ps-log
+          for f in /tmp/ps-log/*; do echo "== $f"; cat "$f"; done
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: outcome $OUTCOME"; exit 1; fi
+          count=$(ls /tmp/ps-log | grep -c '^args-')
+          if [ "$count" != "2" ]; then echo "FAIL: expected 2 powershell invocations, got $count"; exit 1; fi
+          if ! grep -q "Get-SSH-Users" /tmp/ps-log/script-0.ps1; then echo "FAIL: first step script missing drain logic"; exit 1; fi
+          if ! grep -q "Win32_Process" /tmp/ps-log/script-0.ps1; then echo "FAIL: first step script missing sshd query"; exit 1; fi
+          if ! grep -q "Stop-Process" /tmp/ps-log/script-1.ps1; then echo "FAIL: second step script missing kill logic"; exit 1; fi
+          if ! grep -q "Get-SSH-Sessions" /tmp/ps-log/script-1.ps1; then echo "FAIL: second step script missing session lookup"; exit 1; fi
+          echo "PASS"

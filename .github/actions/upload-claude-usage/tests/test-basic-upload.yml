@@ -1,0 +1,90 @@
+name: Test basic upload with valid metrics
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up mock aws and metrics file
+        run: |
+          rm -f /tmp/claude_usage.json /tmp/aws-calls.log /tmp/aws-uploaded.json
+          mkdir -p "$RUNNER_TEMP/mockbin"
+          cat > "$RUNNER_TEMP/mockbin/aws" <<'EOF'
+          #!/bin/sh
+          echo "$@" >> /tmp/aws-calls.log
+          if [ "$1" = "s3" ] && [ "$2" = "cp" ]; then
+            cp "$3" /tmp/aws-uploaded.json
+          fi
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/mockbin/aws"
+          echo "$RUNNER_TEMP/mockbin" >> "$GITHUB_PATH"
+          cat > /tmp/metrics-basic.json <<'EOF'
+          [
+            {"type": "system", "subtype": "init"},
+            {"type": "assistant", "message": {"content": "hi"}},
+            {
+              "type": "result",
+              "duration_ms": 12345,
+              "num_turns": 7,
+              "total_cost_usd": 0.42,
+              "result": "some long text",
+              "usage": {
+                "input_tokens": 100,
+                "output_tokens": 200,
+                "cache_read_input_tokens": 300,
+                "cache_creation_input_tokens": 400
+              },
+              "modelUsage": {"claude-sonnet-4": {"inputTokens": 100}}
+            }
+          ]
+          EOF
+      - id: action
+        uses: .
+        with:
+          metrics-file: /tmp/metrics-basic.json
+          s3-bucket: my-bucket
+          s3-prefix: my-prefix
+      - name: Assert payload and upload
+        run: |
+          set -e
+          echo "aws calls:"; cat /tmp/aws-calls.log || true
+          echo "payload:"; cat /tmp/claude_usage.json || true
+          if [ ! -f /tmp/aws-calls.log ]; then
+            echo "FAIL: aws was not called"; exit 1
+          fi
+          DEST=$(awk '{print $4}' /tmp/aws-calls.log | head -n1)
+          echo "dest: $DEST"
+          case "$DEST" in
+            s3://my-bucket/my-prefix/*.json) ;;
+            *) echo "FAIL: unexpected destination '$DEST'"; exit 1 ;;
+          esac
+          SRC=$(awk '{print $3}' /tmp/aws-calls.log | head -n1)
+          if [ "$SRC" != "/tmp/claude_usage.json" ]; then
+            echo "FAIL: unexpected source '$SRC'"; exit 1
+          fi
+          P=/tmp/aws-uploaded.json
+          check() {
+            actual=$(jq -r "$1" "$P")
+            echo "$1 = $actual"
+            if [ "$actual" != "$2" ]; then
+              echo "FAIL: expected $1 == '$2'"; exit 1
+            fi
+          }
+          check '.duration_ms' 12345
+          check '.num_turns' 7
+          check '.total_cost_usd' 0.42
+          check '.input_tokens' 100
+          check '.output_tokens' 200
+          check '.cache_read_input_tokens' 300
+          check '.cache_creation_input_tokens' 400
+          check '.model' 'claude-sonnet-4'
+          check '.event_name' 'workflow_dispatch'
+          check '.pr_number' 0
+          check 'has("result")' false
+          check '.run_id | type' number
+          check '.run_attempt | type' number
+          check '.repo | length > 0' true
+          check '.timestamp | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.000$")' true
+          echo "PASS"

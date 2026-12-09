@@ -1,0 +1,56 @@
+name: Test basic usage without S3 upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare dummy binaries and check script
+        run: |
+          set -ex
+          rm -f /tmp/check_s3_calls.log /tmp/watcher.log
+          # Unique content so it never matches a published binary
+          echo "dummy clang-tidy $(date +%s%N) $RANDOM" > clang-tidy
+          echo "dummy clang-format $(date +%s%N) $RANDOM" > clang-format
+          chmod +x clang-tidy clang-format
+          if [ ! -f tools/clang-tidy-checks/check_s3.py ]; then
+            mkdir -p tools/clang-tidy-checks
+            cp tests/fixtures/check_s3_stub.py tools/clang-tidy-checks/check_s3.py
+          fi
+      - name: Start watcher (removes binaries after the S3 check so GHA upload only warns)
+        run: |
+          # act's local artifact server rejects uploads in this harness, so the
+          # binaries are removed once check_s3.py has finished; upload-artifact
+          # (if-no-files-found: warn) then succeeds without uploading.
+          nohup setsid python3 "$GITHUB_WORKSPACE/tests/fixtures/delete_after_check.py" \
+            /tmp/watcher.log "$GITHUB_WORKSPACE/clang-tidy" "$GITHUB_WORKSPACE/clang-format" \
+            </dev/null >/dev/null 2>&1 &
+          for i in $(seq 1 100); do
+            [ -f /tmp/watcher.log ] && break
+            sleep 0.1
+          done
+          cat /tmp/watcher.log
+      - id: action
+        uses: .
+        with:
+          platform: linux64
+          version: "99.0.0-acttest"
+          upload-to-s3: "false"
+      - name: Assert action succeeded
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat /tmp/watcher.log || true
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert check script was invoked with correct keys
+        run: |
+          cat /tmp/watcher.log
+          grep -qx "CHECK linux64/99.0.0-acttest/clang-tidy clang-tidy" /tmp/watcher.log || { echo "FAIL: clang-tidy check missing"; exit 1; }
+          grep -qx "CHECK linux64/99.0.0-acttest/clang-format clang-format" /tmp/watcher.log || { echo "FAIL: clang-format check missing"; exit 1; }
+          echo "PASS"

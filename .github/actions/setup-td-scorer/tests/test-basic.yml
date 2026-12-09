@@ -1,0 +1,59 @@
+name: Test basic TD scorer setup
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure tools/torchci exists (use committed fixture if absent)
+        run: |
+          if [ -f tools/torchci/requirements.txt ]; then
+            echo "Using real tools/torchci"
+            echo "USING_FIXTURE=false" >> "$GITHUB_ENV"
+          else
+            echo "tools/torchci missing; copying fixture"
+            mkdir -p tools
+            cp -r tests/fixtures/torchci tools/torchci
+            echo "USING_FIXTURE=true" >> "$GITHUB_ENV"
+          fi
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          v="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $v"
+          if [ "$v" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert tools/torchci installed in editable mode
+        run: |
+          python -m pip list --editable --format=json > /tmp/editable.json
+          cat /tmp/editable.json
+          python - <<'EOF'
+          import json, os, sys
+          data = json.load(open("/tmp/editable.json"))
+          target = os.path.realpath(os.path.join(os.environ["GITHUB_WORKSPACE"], "tools", "torchci"))
+          for pkg in data:
+              loc = pkg.get("editable_project_location") or pkg.get("location") or ""
+              if loc and os.path.realpath(loc) == target:
+                  print(f"PASS: {pkg['name']} installed editable from {loc}")
+                  sys.exit(0)
+          print(f"FAIL: no editable package installed from {target}")
+          sys.exit(1)
+          EOF
+      - name: Assert fixture package importable (fixture mode only)
+        if: env.USING_FIXTURE == 'true'
+        run: |
+          val="$(python -c 'import torchci_fixture; print(torchci_fixture.VALUE)')"
+          echo "value: $val"
+          if [ "$val" != "td-scorer-fixture" ]; then
+            echo "FAIL: fixture package not importable"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Cleanup fixture copy
+        if: always() && env.USING_FIXTURE == 'true'
+        run: rm -rf tools/torchci

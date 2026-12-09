@@ -1,0 +1,28 @@
+name: Test fail-silently false
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # Under the harness the event is workflow_dispatch (not a pull request) and
+      # no ciflow ref exists, so the action must skip adding keys cleanly and
+      # succeed, even with fail-silently=false (skipping is not a failure).
+      - id: action
+        uses: .
+        with:
+          github-secret: ${{ github.token }}
+          activate-with-label: "false"
+          remove-existing-keys: "true"
+          fail-silently: "false"
+      - name: Assert action skipped gracefully outside a PR
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success (graceful skip outside a pull request), got '$OUTCOME'"
+            exit 1
+          fi
+          echo "PASS: action succeeded with fail-silently=false outside a PR"

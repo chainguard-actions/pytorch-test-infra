@@ -1,0 +1,36 @@
+name: Test connection-phase failures are retried
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker CLI
+        run: |
+          mkdir -p /tmp/fakebin /tmp/fakedocker
+          rm -f /tmp/fakedocker/*
+          install -m 0755 tests/fixtures/fake-docker.sh /tmp/fakebin/docker
+          echo cold:2 > /tmp/fakedocker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/example/retry:1
+          connect-attempts: "5"
+          connect-delay: "0"
+      - name: Assert retried until success
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          COUNT="$(cat /tmp/fakedocker/build-count)"
+          echo "builds: $COUNT image: $ACTUAL"
+          if [ "$COUNT" != "3" ]; then
+            echo "FAIL: expected 3 build attempts (2 cold + 1 success)"
+            exit 1
+          fi
+          if [ "$ACTUAL" != "ghcr.io/example/retry:1" ]; then
+            echo "FAIL: wrong image output"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,34 @@
+name: Test non-linux matrix export (quoted values)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Check out test-infra scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: pytorch/test-infra
+          ref: main
+          path: test-infra
+      - name: Clean env file
+        run: rm -f "${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+      - id: action
+        uses: .
+        with:
+          binary-matrix: '{"python_version": "3.12", "desired_cuda": "cpu"}'
+          target-os: macos
+      - name: Assert variables exported with quotes
+        run: |
+          F="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          echo "--- $F"; cat "$F" || { echo "FAIL: env file missing"; exit 1; }
+          if ! grep -qiE "^(MATRIX_)?python_version=[\"']3\.12[\"']$" "$F"; then
+            echo "FAIL: quoted MATRIX_PYTHON_VERSION=3.12 not found"
+            exit 1
+          fi
+          if ! grep -qiE "^(MATRIX_)?desired_cuda=[\"']cpu[\"']$" "$F"; then
+            echo "FAIL: quoted MATRIX_DESIRED_CUDA=cpu not found"
+            exit 1
+          fi
+          echo "PASS"

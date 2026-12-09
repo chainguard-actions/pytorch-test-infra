@@ -1,0 +1,56 @@
+name: Test setup-windows with a cuda version
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mocks for Windows-only tools (powershell, cygpath) and EC2 metadata curl
+        run: |
+          MOCK="$RUNNER_TEMP/mockbin"
+          mkdir -p "$MOCK"
+          cat > "$MOCK/powershell" <<'EOF'
+          #!/bin/sh
+          echo "CALL: $*" >> "${RUNNER_TEMP:-/tmp}/powershell-calls.log"
+          exit 0
+          EOF
+          cat > "$MOCK/cygpath" <<'EOF'
+          #!/bin/sh
+          for last in "$@"; do :; done
+          echo "$last"
+          EOF
+          cat > "$MOCK/curl" <<'EOF'
+          #!/bin/sh
+          out=""
+          prev=""
+          for arg in "$@"; do
+            case "$prev" in -o|--output) out="$arg" ;; esac
+            prev="$arg"
+          done
+          case "$*" in
+            *169.254.169.254*)
+              if [ -n "$out" ]; then echo "mock-value" > "$out"; else echo "mock-value"; fi
+              exit 0
+              ;;
+          esac
+          exec /usr/bin/curl "$@"
+          EOF
+          chmod +x "$MOCK/powershell" "$MOCK/cygpath" "$MOCK/curl"
+          echo "$MOCK" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: "12.1"
+      - name: Assert outcome and environment
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          [ "$OUTCOME" = "success" ] || { echo "FAIL: action did not succeed"; exit 1; }
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          [ -n "$RUNNER_ARTIFACT_DIR" ] && [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL: RUNNER_ARTIFACT_DIR"; exit 1; }
+          [ -n "$RUNNER_TEST_RESULTS_DIR" ] && [ -d "$RUNNER_TEST_RESULTS_DIR" ] || { echo "FAIL: RUNNER_TEST_RESULTS_DIR"; exit 1; }
+          [ "$(git config --global --get core.longpaths)" = "true" ] || { echo "FAIL: core.longpaths"; exit 1; }
+          echo "PASS"

@@ -1,0 +1,42 @@
+name: Test late report from file
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:18104/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: dummy-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock relay / OIDC server
+        run: |
+          rm -rf /tmp/relay18104
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18104 late-ok /tmp/relay18104 > /tmp/relay18104.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:18104/health && break; sleep 1; done
+          curl -sf http://127.0.0.1:18104/health || { cat /tmp/relay18104.log; exit 1; }
+      - id: action
+        uses: .
+        with:
+          event-type: late-report
+          triage-verdict-list: '@tests/fixtures/late-reports.json'
+          callback-url: http://127.0.0.1:18104/github/callback
+      - name: Assert late report payload
+        run: |
+          test -f /tmp/relay18104/request-1.json || { cat /tmp/relay18104.log; echo "FAIL: no request recorded"; exit 1; }
+          test ! -f /tmp/relay18104/request-2.json || { echo "FAIL: expected a single request"; exit 1; }
+          cat /tmp/relay18104/request-1.json; echo
+          grep -qi '^Authorization: Bearer fake-oidc-jwt' /tmp/relay18104/request-1.headers || { echo "FAIL: missing bearer token"; exit 1; }
+          python3 - <<'EOF'
+          import json, sys
+          p = json.load(open("/tmp/relay18104/request-1.json"))
+          expected = json.load(open("tests/fixtures/late-reports.json"))
+          print("event_type:", p.get("event_type"))
+          if p.get("event_type") != "late-report":
+              print("FAIL: wrong event_type"); sys.exit(1)
+          if p.get("reports") != expected:
+              print("FAIL: reports do not match fixture"); sys.exit(1)
+          if "workflow" in p:
+              print("FAIL: late report must not carry a workflow block"); sys.exit(1)
+          print("PASS")
+          EOF

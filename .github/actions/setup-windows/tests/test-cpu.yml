@@ -1,0 +1,98 @@
+name: Test setup-windows with cpu
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mocks for Windows-only tools (powershell, cygpath) and EC2 metadata curl
+        run: |
+          MOCK="$RUNNER_TEMP/mockbin"
+          mkdir -p "$MOCK"
+          cat > "$MOCK/powershell" <<'EOF'
+          #!/bin/sh
+          # Fake powershell: record each invocation on its own line in a calls log,
+          # and append script contents (newline-terminated) to a separate log.
+          CALLS="${RUNNER_TEMP:-/tmp}/powershell-calls.log"
+          SCRIPTS="${RUNNER_TEMP:-/tmp}/powershell-scripts.log"
+          printf 'CALL: %s\n' "$*" >> "$CALLS"
+          for arg in "$@"; do
+            p=$(echo "$arg" | sed -e "s/^\. *'//" -e "s/'$//" -e "s/^\. *//")
+            if [ -f "$p" ]; then cat "$p" >> "$SCRIPTS"; printf '\n' >> "$SCRIPTS"; fi
+          done
+          exit 0
+          EOF
+          cat > "$MOCK/cygpath" <<'EOF'
+          #!/bin/sh
+          # Fake cygpath: return the path unchanged
+          for last in "$@"; do :; done
+          echo "$last"
+          EOF
+          cat > "$MOCK/curl" <<'EOF'
+          #!/bin/sh
+          out=""
+          prev=""
+          for arg in "$@"; do
+            case "$prev" in -o|--output) out="$arg" ;; esac
+            prev="$arg"
+          done
+          case "$*" in
+            *169.254.169.254*)
+              if [ -n "$out" ]; then echo "mock-value" > "$out"; else echo "mock-value"; fi
+              exit 0
+              ;;
+          esac
+          exec /usr/bin/curl "$@"
+          EOF
+          chmod +x "$MOCK/powershell" "$MOCK/cygpath" "$MOCK/curl"
+          echo "$MOCK" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: cpu
+      - name: Assert git config was set
+        run: |
+          for key in core.longpaths core.symlinks core.fsmonitor; do
+            echo "$key=$(git config --global --get $key || true)"
+          done
+          [ "$(git config --global --get core.longpaths)" = "true" ] || { echo "FAIL: core.longpaths"; exit 1; }
+          [ "$(git config --global --get core.symlinks)" = "true" ] || { echo "FAIL: core.symlinks"; exit 1; }
+          [ "$(git config --global --get core.fsmonitor)" = "false" ] || { echo "FAIL: core.fsmonitor"; exit 1; }
+          echo "PASS"
+      - name: Assert environment variables and directories
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          if [ "$RUNNER_ARTIFACT_DIR" != "${RUNNER_TEMP}/artifacts" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR expected ${RUNNER_TEMP}/artifacts"
+            exit 1
+          fi
+          if [ "$RUNNER_TEST_RESULTS_DIR" != "${RUNNER_TEMP}/test-results" ]; then
+            echo "FAIL: RUNNER_TEST_RESULTS_DIR expected ${RUNNER_TEMP}/test-results"
+            exit 1
+          fi
+          [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL: artifact dir missing"; exit 1; }
+          [ -d "$RUNNER_TEST_RESULTS_DIR" ] || { echo "FAIL: test results dir missing"; exit 1; }
+          echo "PASS"
+      - name: Assert powershell steps were invoked
+        run: |
+          CALLS="$RUNNER_TEMP/powershell-calls.log"
+          SCRIPTS="$RUNNER_TEMP/powershell-scripts.log"
+          echo "--- calls ---"; cat "$CALLS" || true
+          echo "--- scripts ---"; cat "$SCRIPTS" || true
+          if [ ! -f "$CALLS" ]; then
+            echo "FAIL: powershell was never invoked"
+            exit 1
+          fi
+          COUNT=$(grep -o 'CALL:' "$CALLS" | wc -l)
+          echo "calls: $COUNT"
+          if [ "$COUNT" -lt 2 ]; then
+            echo "FAIL: expected at least 2 powershell invocations"
+            exit 1
+          fi
+          if [ -f "$SCRIPTS" ]; then
+            grep -q 'LongPathsEnabled' "$SCRIPTS" || { echo "FAIL: long paths script not run"; exit 1; }
+            grep -q 'Add-MpPreference' "$SCRIPTS" || { echo "FAIL: defender script not run"; exit 1; }
+          fi
+          echo "PASS"

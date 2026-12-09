@@ -1,0 +1,42 @@
+name: Test default (waits for ssh sessions, none present)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install shims (docker records calls; who reports no sessions)
+        run: |
+          mkdir -p /tmp/docker-shim
+          : > /tmp/docker-calls.log
+          cat > /tmp/docker-shim/docker <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/docker-calls.log
+          case "$1" in
+            ps) echo "abc123" ;;
+          esac
+          exit 0
+          EOF
+          cat > /tmp/docker-shim/who <<'EOF'
+          #!/bin/bash
+          exit 0
+          EOF
+          chmod +x /tmp/docker-shim/docker /tmp/docker-shim/who
+          echo "/tmp/docker-shim" >> "$GITHUB_PATH"
+          date +%s > /tmp/start-time
+      - id: action
+        uses: .
+      - name: Assert action finished quickly and cleaned up
+        run: |
+          elapsed=$(( $(date +%s) - $(cat /tmp/start-time) ))
+          echo "elapsed: ${elapsed}s"
+          cat /tmp/docker-calls.log
+          if [ "$elapsed" -gt 120 ]; then
+            echo "FAIL: ssh wait loop did not exit promptly with no sessions"
+            exit 1
+          fi
+          grep -qx "stop abc123" /tmp/docker-calls.log || { echo "FAIL: container not stopped"; exit 1; }
+          grep -qx "system prune -af" /tmp/docker-calls.log || { echo "FAIL: prune not called"; exit 1; }
+          echo "PASS"

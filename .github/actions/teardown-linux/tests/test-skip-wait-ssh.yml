@@ -1,0 +1,37 @@
+name: Test skip-wait-ssh with running containers
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install docker shim (records calls, never touches the real daemon)
+        run: |
+          mkdir -p /tmp/docker-shim
+          : > /tmp/docker-calls.log
+          cat > /tmp/docker-shim/docker <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/docker-calls.log
+          case "$1" in
+            ps) echo "abc123"; echo "def456" ;;
+            stop) shift; for c in "$@"; do echo "$c"; done ;;
+            system) echo "Total reclaimed space: 0B" ;;
+          esac
+          exit 0
+          EOF
+          chmod +x /tmp/docker-shim/docker
+          echo "/tmp/docker-shim" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          skip-wait-ssh: "true"
+      - name: Assert docker calls
+        run: |
+          echo "--- docker calls ---"
+          cat /tmp/docker-calls.log
+          grep -qx "ps -q" /tmp/docker-calls.log || { echo "FAIL: docker ps -q not called"; exit 1; }
+          grep -qx "stop abc123 def456" /tmp/docker-calls.log || { echo "FAIL: containers not stopped"; exit 1; }
+          grep -qx "system prune -af" /tmp/docker-calls.log || { echo "FAIL: prune not called"; exit 1; }
+          echo "PASS"

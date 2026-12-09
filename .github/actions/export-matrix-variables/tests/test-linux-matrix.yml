@@ -1,0 +1,39 @@
+name: Test linux matrix export (no quotes)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Check out test-infra scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: pytorch/test-infra
+          ref: main
+          path: test-infra
+      - name: Clean env file
+        run: rm -f "${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+      - id: action
+        uses: .
+        with:
+          binary-matrix: '{"python_version": "3.11", "gpu_arch_type": "cpu"}'
+          target-os: linux
+      - name: Assert variables exported without quotes
+        run: |
+          F="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          echo "--- matrix_to_export.json"; cat "${RUNNER_TEMP}/matrix_to_export.json"
+          echo "--- $F"; cat "$F" || { echo "FAIL: env file missing"; exit 1; }
+          if ! grep -qiE '^(MATRIX_)?python_version=3\.11$' "$F"; then
+            echo "FAIL: MATRIX_PYTHON_VERSION=3.11 not found"
+            exit 1
+          fi
+          if ! grep -qiE '^(MATRIX_)?gpu_arch_type=cpu$' "$F"; then
+            echo "FAIL: MATRIX_GPU_ARCH_TYPE=cpu not found"
+            exit 1
+          fi
+          if grep -q '"' "$F"; then
+            echo "FAIL: linux output should not contain quotes"
+            exit 1
+          fi
+          echo "PASS"

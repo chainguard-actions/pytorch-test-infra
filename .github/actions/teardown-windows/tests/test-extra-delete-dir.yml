@@ -1,0 +1,42 @@
+name: Test with extra-delete-dir input set
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install recording powershell shim
+        run: |
+          mkdir -p /tmp/ps-bin /tmp/ps-log
+          rm -f /tmp/ps-log/* /tmp/ps-fail-first
+          cat > /tmp/ps-bin/powershell <<'EOF'
+          #!/bin/bash
+          log=/tmp/ps-log
+          mkdir -p "$log"
+          n=$(ls "$log" | grep -c '^args-' || true)
+          echo "$*" > "$log/args-$n"
+          f=$(echo "$*" | grep -oE "[^' \"]+\.ps1" | head -1)
+          if [ -z "$f" ] || [ ! -f "$f" ]; then
+            for a in "$@"; do [ -f "$a" ] && f="$a"; done
+          fi
+          if [ -n "$f" ] && [ -f "$f" ]; then cp "$f" "$log/script-$n.ps1"; fi
+          exit 0
+          EOF
+          chmod +x /tmp/ps-bin/powershell
+          echo "/tmp/ps-bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/extra-dir"
+      - id: action
+        uses: .
+        with:
+          extra-delete-dir: ${{ runner.temp }}/extra-dir
+      - name: Assert action succeeded and ran both steps
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          ls -la /tmp/ps-log
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL: outcome $OUTCOME"; exit 1; fi
+          count=$(ls /tmp/ps-log | grep -c '^args-')
+          if [ "$count" != "2" ]; then echo "FAIL: expected 2 powershell invocations, got $count"; exit 1; fi
+          echo "PASS"

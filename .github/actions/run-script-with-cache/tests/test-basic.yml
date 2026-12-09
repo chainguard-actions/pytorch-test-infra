@@ -1,0 +1,26 @@
+name: Test basic script run (no cache)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare build env file
+        run: |
+          echo 'export MARKER_VALUE=hello-basic' > "$RUNNER_TEMP/build_env.sh"
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/build_env.sh" >> "$GITHUB_ENV"
+          echo "CONDA_RUN=" >> "$GITHUB_ENV"
+          echo "OUTPUT_FILE=$RUNNER_TEMP/out-basic.txt" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          script: tests/fixtures/script.sh
+      - name: Assert script ran with sourced env
+        run: |
+          cat "$OUTPUT_FILE" || { echo "FAIL: output file missing"; exit 1; }
+          if ! grep -qx 'marker=hello-basic' "$OUTPUT_FILE"; then
+            echo "FAIL: marker not set from BUILD_ENV_FILE"
+            exit 1
+          fi
+          echo "PASS"

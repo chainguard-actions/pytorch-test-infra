@@ -1,0 +1,48 @@
+name: Test release callback
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:18102/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: dummy-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock relay / OIDC server
+        run: |
+          rm -rf /tmp/relay18102
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18102 ok /tmp/relay18102 > /tmp/relay18102.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:18102/health && break; sleep 1; done
+          curl -sf http://127.0.0.1:18102/health || { cat /tmp/relay18102.log; exit 1; }
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: failure
+          event-type: release
+          delivery-id: abcdefabcdefabcdefabcdefabcdefabcdefabcd
+          release-tag: v2.9.0-rc1
+          callback-url: http://127.0.0.1:18102/github/callback
+      - name: Assert release payload
+        run: |
+          test -f /tmp/relay18102/request-1.json || { cat /tmp/relay18102.log; echo "FAIL: no request recorded"; exit 1; }
+          cat /tmp/relay18102/request-1.json; echo
+          python3 - <<'EOF'
+          import json, sys
+          p = json.load(open("/tmp/relay18102/request-1.json"))
+          w = p["workflow"]
+          checks = [
+              (p["event_type"], "release"),
+              (p["delivery_id"], "abcdefabcdefabcdefabcdefabcdefabcdefabcd"),
+              (p["release_tag"], "v2.9.0-rc1"),
+              (w["status"], "completed"),
+              (w["conclusion"], "failure"),
+              (w["job_name"], "test"),
+          ]
+          for actual, expected in checks:
+              print(f"actual={actual!r} expected={expected!r}")
+              if actual != expected:
+                  print("FAIL"); sys.exit(1)
+          print("PASS")
+          EOF

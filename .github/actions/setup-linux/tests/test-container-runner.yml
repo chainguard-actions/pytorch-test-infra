@@ -1,0 +1,83 @@
+name: Test container runner (/.incontainer present) skips host-only steps
+on:
+  workflow_dispatch:
+env:
+  CI: "true"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fakes and mark as container runner
+        run: |
+          set -eu
+          touch /.incontainer 2>/dev/null || sudo touch /.incontainer
+          FB="$RUNNER_TEMP/fakebin"
+          LOG="$RUNNER_TEMP/fakelog"
+          rm -rf "$FB" "$LOG"; mkdir -p "$FB" "$LOG"
+          cat > "$FB/curl" <<EOF
+          #!/bin/bash
+          echo "curl \$*" >> "$LOG/curl.log"
+          case "\$*" in
+            *api/token*) echo "faketoken" ;;
+            *meta-data/*) echo "fake-value" ;;
+            *) exit 22 ;;
+          esac
+          EOF
+          cat > "$FB/aws" <<EOF
+          #!/bin/bash
+          echo "aws \$*" >> "$LOG/aws.log"
+          case "\$1 \$2" in
+            "sts get-caller-identity")
+              printf '{\n    "UserId": "AIDAFAKE",\n    "Account": "210987654321",\n    "Arn": "arn:aws:iam::210987654321:user/fake"\n}\n' ;;
+            "ecr get-login-password") echo "pw" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+          cat > "$FB/docker" <<EOF
+          #!/bin/bash
+          echo "docker \$*" >> "$LOG/docker.log"
+          [ "\$1" = login ] && cat > /dev/null
+          exit 0
+          EOF
+          cat > "$FB/sudo" <<'EOF'
+          #!/bin/bash
+          exec "$@"
+          EOF
+          cat > "$FB/lspci" <<EOF
+          #!/bin/bash
+          echo "lspci \$*" >> "$LOG/lspci.log"
+          EOF
+          cat > "$FB/systemctl" <<EOF
+          #!/bin/bash
+          echo "systemctl \$*" >> "$LOG/systemctl.log"
+          exit 0
+          EOF
+          chmod +x "$FB"/*
+          echo "$FB" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Cleanup marker
+        if: always()
+        run: rm -f /.incontainer 2>/dev/null || sudo rm -f /.incontainer || true
+      - name: Assert container-mode behavior
+        run: |
+          LOG="$RUNNER_TEMP/fakelog"
+          echo "--- docker.log"; cat "$LOG/docker.log" || true
+          if grep -q "system prune" "$LOG/docker.log"; then
+            echo "FAIL: docker prune must be skipped in container runner"; exit 1
+          fi
+          if grep -q "^docker version" "$LOG/docker.log"; then
+            echo "FAIL: docker start check must be skipped in container runner"; exit 1
+          fi
+          if [ -f "$LOG/lspci.log" ]; then
+            echo "FAIL: nvidia driver check must be skipped in container runner"; exit 1
+          fi
+          grep -q "login --username AWS --password-stdin 210987654321.dkr.ecr.us-east-1.amazonaws.com" "$LOG/docker.log" || { echo "FAIL: ECR login missing"; exit 1; }
+          if ls /dev/nvidia[0-9] >/dev/null 2>&1; then
+            echo "GPU device present; skipping GPU_FLAG absence check"
+          elif [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG should not be set without /dev/nvidiaX, got '$GPU_FLAG'"; exit 1
+          fi
+          [ "${RUNNER_ARTIFACT_DIR:-}" = "${RUNNER_TEMP}/artifacts" ] && [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL: RUNNER_ARTIFACT_DIR not set up"; exit 1; }
+          echo "PASS"

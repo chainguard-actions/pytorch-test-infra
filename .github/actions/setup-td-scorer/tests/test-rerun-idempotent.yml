@@ -1,0 +1,41 @@
+name: Test TD scorer setup is idempotent when run twice
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure tools/torchci exists (use committed fixture if absent)
+        run: |
+          if [ -f tools/torchci/requirements.txt ]; then
+            echo "USING_FIXTURE=false" >> "$GITHUB_ENV"
+          else
+            mkdir -p tools
+            cp -r tests/fixtures/torchci tools/torchci
+            echo "USING_FIXTURE=true" >> "$GITHUB_ENV"
+          fi
+      - id: first
+        uses: .
+      - id: second
+        uses: .
+      - name: Assert both runs succeeded and python 3.11 is active
+        env:
+          FIRST: ${{ steps.first.outcome }}
+          SECOND: ${{ steps.second.outcome }}
+        run: |
+          echo "first: $FIRST second: $SECOND"
+          if [ "$FIRST" != "success" ] || [ "$SECOND" != "success" ]; then
+            echo "FAIL: expected both runs to succeed"
+            exit 1
+          fi
+          v="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $v"
+          if [ "$v" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Cleanup fixture copy
+        if: always() && env.USING_FIXTURE == 'true'
+        run: rm -rf tools/torchci

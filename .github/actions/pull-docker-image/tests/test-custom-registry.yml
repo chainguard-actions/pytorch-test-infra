@@ -1,0 +1,36 @@
+name: Test custom docker registry
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      FAKE_DOCKER_LOG: /tmp/fake-docker-calls.log
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker and aws CLIs
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fakebin/docker" "$GITHUB_WORKSPACE/tests/fixtures/fakebin/aws" "$RUNNER_TEMP/fakebin/"
+          chmod +x "$RUNNER_TEMP/fakebin/docker" "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f "$FAKE_DOCKER_LOG"
+      - id: action
+        uses: .
+        with:
+          docker-image: 123456789012.dkr.ecr.us-east-1.amazonaws.com/my-repo:abc123
+          docker-registry: 123456789012.dkr.ecr.us-east-1.amazonaws.com
+      - name: Assert login used custom registry
+        run: |
+          echo "---- call log ----"
+          cat "$FAKE_DOCKER_LOG"
+          if ! grep -q "^docker login -u AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com$" "$FAKE_DOCKER_LOG"; then
+            echo "FAIL: docker login against custom registry not called"; exit 1
+          fi
+          if grep -q "308535385114" "$FAKE_DOCKER_LOG"; then
+            echo "FAIL: default registry should not be used"; exit 1
+          fi
+          if ! grep -q "^docker pull 123456789012.dkr.ecr.us-east-1.amazonaws.com/my-repo:abc123$" "$FAKE_DOCKER_LOG"; then
+            echo "FAIL: expected pull of custom image"; exit 1
+          fi
+          echo "PASS"

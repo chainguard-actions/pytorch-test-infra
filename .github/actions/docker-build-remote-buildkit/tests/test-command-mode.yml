@@ -1,0 +1,50 @@
+name: Test command mode runs the custom command
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker CLI
+        run: |
+          mkdir -p /tmp/fakebin /tmp/fakedocker
+          rm -f /tmp/fakedocker/*
+          install -m 0755 tests/fixtures/fake-docker.sh /tmp/fakebin/docker
+          echo success > /tmp/fakedocker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          command: docker buildx build --tag custom/img:cmd --push . && echo ran > /tmp/fakedocker/command-ran
+          tags: ignored/img:tag
+          target: should-be-ignored
+      - name: Assert command ran and image output empty
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "image: '$ACTUAL'"
+          cat /tmp/fakedocker/calls.log
+          if [ -n "$ACTUAL" ]; then
+            echo "FAIL: image output should be empty in command mode"
+            exit 1
+          fi
+          if [ ! -f /tmp/fakedocker/command-ran ]; then
+            echo "FAIL: command did not run"
+            exit 1
+          fi
+          if ! grep -q "buildx create --name remote-buildkit" /tmp/fakedocker/calls.log; then
+            echo "FAIL: builder not registered"
+            exit 1
+          fi
+          ARGS="$(tr '\n' ' ' < /tmp/fakedocker/last-build-args)"
+          echo "args: $ARGS"
+          if [[ " $ARGS " != *" --tag custom/img:cmd "* ]]; then
+            echo "FAIL: custom command args not used"
+            exit 1
+          fi
+          if [[ "$ARGS" == *"ignored/img"* ]] || [[ "$ARGS" == *"should-be-ignored"* ]]; then
+            echo "FAIL: buildx inputs should be ignored in command mode"
+            exit 1
+          fi
+          echo "PASS"

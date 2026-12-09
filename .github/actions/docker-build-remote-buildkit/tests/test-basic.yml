@@ -1,0 +1,85 @@
+name: Test basic buildx invocation with all inputs
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker CLI
+        run: |
+          mkdir -p /tmp/fakebin /tmp/fakedocker
+          rm -f /tmp/fakedocker/*
+          install -m 0755 tests/fixtures/fake-docker.sh /tmp/fakebin/docker
+          echo success > /tmp/fakedocker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: " ghcr.io/example/img:abc123 , ghcr.io/example/img:latest"
+          context: tests/fixtures
+          file: tests/fixtures/Dockerfile
+          target: final
+          build-args: |
+            FOO=bar
+            BAZ=qux
+          labels: |
+            org.opencontainers.image.title=demo
+          cache-from: |
+            type=registry,ref=ghcr.io/example/img:cache
+          cache-to: |
+            type=inline
+      - name: Assert image output
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/example/img:abc123" ]; then
+            echo "FAIL: expected first tag"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert buildx arguments
+        run: |
+          cat /tmp/fakedocker/calls.log
+          ARGS="$(tr '\n' ' ' < /tmp/fakedocker/last-build-args)"
+          echo "args: $ARGS"
+          case "$(uname -m)" in
+            aarch64|arm64) PLAT=linux/arm64 ;;
+            *) PLAT=linux/amd64 ;;
+          esac
+          fail=0
+          for want in \
+            "buildx build" \
+            "--tag ghcr.io/example/img:abc123" \
+            "--tag ghcr.io/example/img:latest" \
+            "--platform $PLAT" \
+            "--file tests/fixtures/Dockerfile" \
+            "--target final" \
+            "--build-arg FOO=bar" \
+            "--build-arg BAZ=qux" \
+            "--label org.opencontainers.image.title=demo" \
+            "--cache-from type=registry,ref=ghcr.io/example/img:cache" \
+            "--cache-to type=inline" \
+            "--push"; do
+            if [[ " $ARGS " != *" $want "* ]]; then
+              echo "FAIL: missing '$want'"
+              fail=1
+            fi
+          done
+          LAST="$(tail -n1 /tmp/fakedocker/last-build-args)"
+          if [ "$LAST" != "tests/fixtures" ]; then
+            echo "FAIL: expected context as last arg, got '$LAST'"
+            fail=1
+          fi
+          if ! grep -q "buildx create --name remote-buildkit --driver remote --use tcp://buildkitd-" /tmp/fakedocker/calls.log; then
+            echo "FAIL: remote builder not registered"
+            fail=1
+          fi
+          COUNT="$(cat /tmp/fakedocker/build-count)"
+          if [ "$COUNT" != "1" ]; then
+            echo "FAIL: expected 1 build, got $COUNT"
+            fail=1
+          fi
+          [ "$fail" = 0 ] || exit 1
+          echo "PASS"

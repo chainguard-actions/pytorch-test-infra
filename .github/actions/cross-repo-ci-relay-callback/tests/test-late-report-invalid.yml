@@ -1,0 +1,36 @@
+name: Test late report with invalid result fails
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:18105/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: dummy-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock relay / OIDC server
+        run: |
+          rm -rf /tmp/relay18105
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18105 late-invalid /tmp/relay18105 > /tmp/relay18105.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:18105/health && break; sleep 1; done
+          curl -sf http://127.0.0.1:18105/health || { cat /tmp/relay18105.log; exit 1; }
+      - id: action
+        continue-on-error: true
+        uses: .
+        with:
+          event-type: late-report
+          triage-verdict-list: '[{"delivery_id":"abc","workflow_name":"wf","job_name":"j1","triage_verdict":{"schema_version":1,"category":"bogus","confidence":"high","summary":"x"}}]'
+          callback-url: http://127.0.0.1:18105/github/callback
+      - name: Assert step failed after sending the report
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: expected failure for an invalid report"
+            exit 1
+          fi
+          test -f /tmp/relay18105/request-1.json || { cat /tmp/relay18105.log; echo "FAIL: report was not sent"; exit 1; }
+          cat /tmp/relay18105/request-1.json; echo
+          echo "PASS"

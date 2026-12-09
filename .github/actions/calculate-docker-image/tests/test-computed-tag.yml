@@ -1,0 +1,50 @@
+name: Test computed tag with always-rebuild and matching ci-docker-hash
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws/docker CLIs
+        run: |
+          mkdir -p /tmp/fakebin
+          printf '#!/bin/sh\necho fake-password\n' > /tmp/fakebin/aws
+          printf '#!/bin/sh\necho "docker $*" >> /tmp/docker-calls.log\nexit 0\n' > /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/aws /tmp/fakebin/docker
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+          chmod +x tests/fixtures/docker/build.sh
+          rm -f /tmp/build-calls.log /tmp/docker-calls.log
+      - id: hash
+        run: echo "hash=$(git rev-parse HEAD:tests/fixtures/docker)" >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        with:
+          docker-image-name: myimage
+          docker-build-dir: tests/fixtures/docker
+          repo-name: myrepo
+          always-rebuild: "true"
+          ci-docker-hash: ${{ steps.hash.outputs.hash }}
+      - name: Assert docker image
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+          HASH: ${{ steps.hash.outputs.hash }}
+        run: |
+          EXPECTED="308535385114.dkr.ecr.us-east-1.amazonaws.com/myrepo/myimage:${HASH}"
+          echo "actual: $ACTUAL"
+          echo "expected: $EXPECTED"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL: docker image mismatch"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert build script was invoked
+        env:
+          IMAGE: ${{ steps.action.outputs.docker-image }}
+        run: |
+          cat /tmp/build-calls.log || true
+          if ! grep -q -- "-t ${IMAGE}" /tmp/build-calls.log; then
+            echo "FAIL: build script not called with expected tag"
+            exit 1
+          fi
+          echo "PASS"

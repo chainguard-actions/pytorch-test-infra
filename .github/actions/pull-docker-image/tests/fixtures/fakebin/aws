@@ -1,0 +1,9 @@
+#!/bin/sh
+# Fake aws CLI: records calls and prints a fake ECR password.
+LOG="${FAKE_DOCKER_LOG:-/tmp/fake-docker-calls.log}"
+echo "aws $*" >> "$LOG"
+if [ "${FAKE_AWS_FAIL:-0}" = "1" ]; then
+  echo "Unable to locate credentials" >&2
+  exit 255
+fi
+echo "fake-ecr-password"

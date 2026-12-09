@@ -1,0 +1,40 @@
+name: Test nightly with in_progress status is rejected
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:18106/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: dummy-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock relay / OIDC server
+        run: |
+          rm -rf /tmp/relay18106
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18106 ok /tmp/relay18106 > /tmp/relay18106.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:18106/health && break; sleep 1; done
+          curl -sf http://127.0.0.1:18106/health || { cat /tmp/relay18106.log; exit 1; }
+      - id: action
+        continue-on-error: true
+        uses: .
+        with:
+          status: in_progress
+          event-type: nightly
+          delivery-id: 4444444444444444444444444444444444444444
+          callback-url: http://127.0.0.1:18106/github/callback
+      - name: Assert validation failure without sending a request
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: expected failure for nightly + in_progress"
+            exit 1
+          fi
+          test -f /tmp/relay18106/token-request.headers || { echo "FAIL: OIDC token was never minted (failure came from the wrong step)"; exit 1; }
+          if [ -f /tmp/relay18106/request-1.json ]; then
+            echo "FAIL: a callback was sent despite the validation error"
+            exit 1
+          fi
+          echo "PASS"

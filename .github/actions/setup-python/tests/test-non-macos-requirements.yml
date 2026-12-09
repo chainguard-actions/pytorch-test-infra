@@ -1,0 +1,35 @@
+name: Test requirements file input on non-macOS does not install anything
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create requirements file
+        run: echo "six==1.16.0" > "$RUNNER_TEMP/requirements.txt"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          python-version: "3.12"
+          pip-requirements-file: ${{ runner.temp }}/requirements.txt
+      - name: Assert action failed gracefully
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "VENV_PATH: ${VENV_PATH:-<unset>}"
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: expected failure on non-macOS runner, got '$OUTCOME'"
+            exit 1
+          fi
+          if [ -n "${VENV_PATH:-}" ]; then
+            echo "FAIL: VENV_PATH should not be set"
+            exit 1
+          fi
+          if [ ! -f "$RUNNER_TEMP/requirements.txt" ]; then
+            echo "FAIL: requirements file was unexpectedly removed"
+            exit 1
+          fi
+          echo "PASS"

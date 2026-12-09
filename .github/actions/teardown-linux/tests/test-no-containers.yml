@@ -1,0 +1,42 @@
+name: Test no running containers (docker stop fails, prune still runs)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install docker shim (no containers; bare stop errors)
+        run: |
+          mkdir -p /tmp/docker-shim
+          : > /tmp/docker-calls.log
+          cat > /tmp/docker-shim/docker <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/docker-calls.log
+          case "$1" in
+            ps) exit 0 ;;
+            stop)
+              if [ $# -lt 2 ]; then
+                echo '"docker stop" requires at least 1 argument.' >&2
+                exit 1
+              fi ;;
+          esac
+          exit 0
+          EOF
+          chmod +x /tmp/docker-shim/docker
+          echo "/tmp/docker-shim" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          skip-wait-ssh: "1"
+      - name: Assert stop failure tolerated and prune ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat /tmp/docker-calls.log
+          [ "$OUTCOME" = "success" ] || { echo "FAIL: action did not succeed"; exit 1; }
+          grep -qx "stop" /tmp/docker-calls.log || { echo "FAIL: bare docker stop not attempted"; exit 1; }
+          grep -qx "system prune -af" /tmp/docker-calls.log || { echo "FAIL: prune not called"; exit 1; }
+          echo "PASS"

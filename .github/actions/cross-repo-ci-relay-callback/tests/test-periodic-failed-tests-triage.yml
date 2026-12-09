@@ -1,0 +1,53 @@
+name: Test periodic callback with failed tests and triage verdict
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:18111/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: dummy-request-token
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock relay / OIDC server
+        run: |
+          rm -rf /tmp/relay18111
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18111 ok /tmp/relay18111 > /tmp/relay18111.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:18111/health && break; sleep 1; done
+          curl -sf http://127.0.0.1:18111/health || { cat /tmp/relay18111.log; exit 1; }
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: failure
+          event-type: periodic
+          delivery-id: 1111111111111111111111111111111111111111
+          job-name: build-cuda
+          failed-tests-detail: '[{"name":"test_foo","classname":"TestBar","message":"AssertionError"}]'
+          triage-verdict: '{"schema_version":1,"category":"backend","confidence":"medium","summary":"Kernel bug"}'
+          callback-url: http://127.0.0.1:18111/github/callback
+      - name: Assert payload
+        run: |
+          test -f /tmp/relay18111/request-1.json || { cat /tmp/relay18111.log; echo "FAIL: no request recorded"; exit 1; }
+          cat /tmp/relay18111/request-1.json; echo
+          python3 - <<'EOF'
+          import json, sys
+          p = json.load(open("/tmp/relay18111/request-1.json"))
+          w = p["workflow"]
+          checks = [
+              (p["event_type"], "periodic"),
+              (w["job_name"], "build-cuda"),
+              (w["conclusion"], "failure"),
+              (w["failed_tests_detail"], [{"name": "test_foo", "classname": "TestBar", "message": "AssertionError"}]),
+              (w["triage_verdict"]["category"], "backend"),
+              (w["triage_verdict"]["confidence"], "medium"),
+              (w["triage_verdict"]["summary"], "Kernel bug"),
+          ]
+          for actual, expected in checks:
+              print(f"actual={actual!r} expected={expected!r}")
+              if actual != expected:
+                  print("FAIL"); sys.exit(1)
+          if "test_results" in w or "artifact_url" in w:
+              print("FAIL: unexpected optional keys"); sys.exit(1)
+          print("PASS")
+          EOF

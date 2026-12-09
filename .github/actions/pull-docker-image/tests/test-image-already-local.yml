@@ -1,0 +1,33 @@
+name: Test image already present locally (no pull)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      FAKE_DOCKER_LOG: /tmp/fake-docker-calls.log
+      FAKE_DOCKER_IMAGE_LOCAL: "1"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker and aws CLIs
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fakebin/docker" "$GITHUB_WORKSPACE/tests/fixtures/fakebin/aws" "$RUNNER_TEMP/fakebin/"
+          chmod +x "$RUNNER_TEMP/fakebin/docker" "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f "$FAKE_DOCKER_LOG"
+      - id: action
+        uses: .
+        with:
+          docker-image: ubuntu:22.04
+      - name: Assert inspect happened but no pull
+        run: |
+          echo "---- call log ----"
+          cat "$FAKE_DOCKER_LOG"
+          if ! grep -q "^docker inspect --type=image ubuntu:22.04$" "$FAKE_DOCKER_LOG"; then
+            echo "FAIL: docker inspect not called"; exit 1
+          fi
+          if grep -q "^docker pull" "$FAKE_DOCKER_LOG"; then
+            echo "FAIL: docker pull should not run when image is local"; exit 1
+          fi
+          echo "PASS"
