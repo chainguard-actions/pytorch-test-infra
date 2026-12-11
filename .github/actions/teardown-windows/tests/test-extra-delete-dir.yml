@@ -1,0 +1,37 @@
+name: Test teardown with extra-delete-dir
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install powershell shim (action is Windows-only)
+        run: |
+          mkdir -p "$RUNNER_TEMP/shimbin"
+          cp "$GITHUB_WORKSPACE/tests/fixtures/powershell-shim.sh" "$RUNNER_TEMP/shimbin/powershell"
+          chmod +x "$RUNNER_TEMP/shimbin/powershell"
+          echo "$RUNNER_TEMP/shimbin" >> "$GITHUB_PATH"
+          rm -f /tmp/powershell-shim.log
+          mkdir -p "$RUNNER_TEMP/extra-dir"
+      - id: action
+        uses: .
+        with:
+          extra-delete-dir: ${{ runner.temp }}/extra-dir
+      - name: Assert teardown completed with the input set
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat /tmp/powershell-shim.log || true
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"; exit 1
+          fi
+          n=$(grep -c '^=== SCRIPT' /tmp/powershell-shim.log)
+          if [ "$n" -ne 2 ]; then
+            echo "FAIL: expected 2 powershell steps, got $n"; exit 1
+          fi
+          if grep -q '^=== RC [1-9]' /tmp/powershell-shim.log; then
+            echo "FAIL: a script returned non-zero"; exit 1
+          fi
+          echo "PASS"

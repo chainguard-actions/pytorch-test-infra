@@ -1,0 +1,32 @@
+name: Test basic usage (fail silently)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          github-secret: ${{ github.token }}
+          activate-with-label: "false"
+          fail-silently: "true"
+          instructions: "Run your debug commands here"
+      - name: Assert action succeeded (fail-silently never fails the step)
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success with fail-silently=true"
+            exit 1
+          fi
+          if [ -f "$HOME/.ssh/authorized_keys" ]; then
+            echo "authorized_keys contents:"
+            cat "$HOME/.ssh/authorized_keys"
+          else
+            echo "no authorized_keys written (actor may have no public keys)"
+          fi
+          echo "PASS"

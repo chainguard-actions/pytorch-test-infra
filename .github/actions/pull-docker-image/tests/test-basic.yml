@@ -1,0 +1,50 @@
+name: Test basic pull (image not present locally)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      MOCK_LOCAL: "0"
+      MOCK_PULL_FAIL: "0"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock aws and docker
+        run: |
+          mkdir -p /tmp/mockbin
+          rm -f /tmp/mock-docker.log /tmp/mock-aws.log
+          cat > /tmp/mockbin/aws <<'EOF'
+          #!/bin/bash
+          echo "aws $*" >> /tmp/mock-aws.log
+          if [ "${MOCK_AWS_FAIL:-0}" = "1" ]; then echo "aws error" >&2; exit 1; fi
+          echo "mock-password"
+          EOF
+          cat > /tmp/mockbin/docker <<'EOF'
+          #!/bin/bash
+          echo "docker $*" >> /tmp/mock-docker.log
+          case "$1" in
+            login) cat > /dev/null; echo "Login Succeeded"; exit 0 ;;
+            manifest) echo '{"config":{"size":1048576},"layers":[{"size":2097152},{"size":1048576}]}'; exit 0 ;;
+            inspect) if [ "${MOCK_LOCAL:-0}" = "1" ]; then echo '[{}]'; exit 0; else exit 1; fi ;;
+            pull) if [ "${MOCK_PULL_FAIL:-0}" = "1" ]; then echo "pull error" >&2; exit 1; fi; echo "pulled $2"; exit 0 ;;
+          esac
+          exit 0
+          EOF
+          chmod +x /tmp/mockbin/aws /tmp/mockbin/docker
+          echo "/tmp/mockbin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          docker-image: example.com/my/image:tag1
+      - name: Assert login and pull happened
+        run: |
+          echo "--- aws log ---"; cat /tmp/mock-aws.log || true
+          echo "--- docker log ---"; cat /tmp/mock-docker.log || true
+          grep -q "aws ecr get-login-password --region us-east-1" /tmp/mock-aws.log || { echo "FAIL: aws not called"; exit 1; }
+          grep -q "docker login -u AWS --password-stdin 308535385114.dkr.ecr.us-east-1.amazonaws.com" /tmp/mock-docker.log || { echo "FAIL: login with default registry missing"; exit 1; }
+          grep -q "docker manifest inspect example.com/my/image:tag1" /tmp/mock-docker.log || { echo "FAIL: manifest inspect missing"; exit 1; }
+          grep -q "docker inspect --type=image example.com/my/image:tag1" /tmp/mock-docker.log || { echo "FAIL: inspect missing"; exit 1; }
+          COUNT=$(grep -c "^docker pull example.com/my/image:tag1$" /tmp/mock-docker.log)
+          echo "pull count: $COUNT"
+          if [ "$COUNT" != "1" ]; then echo "FAIL: expected exactly 1 pull"; exit 1; fi
+          echo "PASS"

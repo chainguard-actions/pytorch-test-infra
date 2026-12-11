@@ -1,0 +1,59 @@
+name: Test last result wins and missing fields default to zero
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock aws CLI and metrics file
+        run: |
+          rm -f /tmp/claude_usage.json /tmp/aws-args.txt /tmp/aws-uploaded.json
+          mkdir -p /tmp/mockbin
+          cat > /tmp/mockbin/aws <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-args.txt
+          cp "$3" /tmp/aws-uploaded.json
+          exit 0
+          EOF
+          chmod +x /tmp/mockbin/aws
+          echo "/tmp/mockbin" >> "$GITHUB_PATH"
+          cat > /tmp/multi-metrics.json <<'EOF'
+          [
+            {"type": "result", "duration_ms": 1, "num_turns": 1, "modelUsage": {"first-model": {}}},
+            {"type": "result", "duration_ms": "999", "num_turns": "not-a-number", "modelUsage": "bogus"}
+          ]
+          EOF
+      - id: action
+        uses: .
+        with:
+          metrics-file: /tmp/multi-metrics.json
+      - name: Assert payload uses last result with defaults
+        run: |
+          test -f /tmp/aws-uploaded.json || { echo "FAIL: payload not uploaded"; exit 1; }
+          cat /tmp/aws-uploaded.json
+          P=/tmp/aws-uploaded.json
+          check() {
+            actual="$(jq -r "$1" "$P")"
+            if [ "$actual" != "$2" ]; then
+              echo "FAIL: $1 = '$actual', expected '$2'"; exit 1
+            fi
+            echo "ok: $1 = $actual"
+          }
+          check .duration_ms 999
+          check .num_turns 0
+          check .total_cost_usd 0
+          check .input_tokens 0
+          check .output_tokens 0
+          check .cache_read_input_tokens 0
+          check .cache_creation_input_tokens 0
+          check .model ""
+          echo "PASS"
+      - name: Assert default bucket and prefix
+        run: |
+          ARGS="$(cat /tmp/aws-args.txt)"
+          echo "args: $ARGS"
+          case "$ARGS" in
+            "s3 cp /tmp/claude_usage.json s3://ossci-raw-job-status/claude_code_usage/"*) echo "PASS" ;;
+            *) echo "FAIL: unexpected default destination"; exit 1 ;;
+          esac

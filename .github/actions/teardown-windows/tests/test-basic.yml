@@ -1,0 +1,36 @@
+name: Test basic teardown
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install powershell shim (action is Windows-only)
+        run: |
+          mkdir -p "$RUNNER_TEMP/shimbin"
+          cp "$GITHUB_WORKSPACE/tests/fixtures/powershell-shim.sh" "$RUNNER_TEMP/shimbin/powershell"
+          chmod +x "$RUNNER_TEMP/shimbin/powershell"
+          echo "$RUNNER_TEMP/shimbin" >> "$GITHUB_PATH"
+          rm -f /tmp/powershell-shim.log
+      - id: action
+        uses: .
+      - name: Assert both teardown steps ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat /tmp/powershell-shim.log || true
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"; exit 1
+          fi
+          n=$(grep -c '^=== SCRIPT' /tmp/powershell-shim.log)
+          if [ "$n" -ne 2 ]; then
+            echo "FAIL: expected 2 powershell steps, got $n"; exit 1
+          fi
+          grep -q 'Holding runner until all ssh sessions have logged out' /tmp/powershell-shim.log || { echo "FAIL: drain step missing"; exit 1; }
+          grep -q 'Stop-Process -id' /tmp/powershell-shim.log || { echo "FAIL: kill step missing"; exit 1; }
+          if grep -q '^=== RC [1-9]' /tmp/powershell-shim.log; then
+            echo "FAIL: a script returned non-zero"; exit 1
+          fi
+          echo "PASS"

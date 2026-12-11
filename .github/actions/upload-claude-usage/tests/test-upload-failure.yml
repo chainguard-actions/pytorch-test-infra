@@ -1,0 +1,36 @@
+name: Test S3 upload failure is best-effort
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install failing mock aws CLI and metrics file
+        run: |
+          rm -f /tmp/claude_usage.json /tmp/aws-args.txt
+          mkdir -p /tmp/mockbin
+          cat > /tmp/mockbin/aws <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-args.txt
+          echo "upload failed: access denied" >&2
+          exit 1
+          EOF
+          chmod +x /tmp/mockbin/aws
+          echo "/tmp/mockbin" >> "$GITHUB_PATH"
+          echo '[{"type": "result", "duration_ms": 5, "num_turns": 2}]' > /tmp/fail-metrics.json
+      - id: action
+        uses: .
+        with:
+          metrics-file: /tmp/fail-metrics.json
+      - name: Assert step succeeded despite upload failure
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          [ "$OUTCOME" = "success" ] || { echo "FAIL: expected success"; exit 1; }
+          test -f /tmp/aws-args.txt || { echo "FAIL: aws not attempted"; exit 1; }
+          test -f /tmp/claude_usage.json || { echo "FAIL: payload not written"; exit 1; }
+          cat /tmp/claude_usage.json
+          [ "$(jq -r .duration_ms /tmp/claude_usage.json)" = "5" ] || { echo "FAIL: bad payload"; exit 1; }
+          echo "PASS"

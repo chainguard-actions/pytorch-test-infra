@@ -1,0 +1,66 @@
+name: Test basic usage
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+      - name: Assert conda env exported
+        run: |
+          echo "CONDA_ENV=$CONDA_ENV"
+          echo "CONDA_PREFIX=$CONDA_PREFIX"
+          echo "CONDA_RUN=$CONDA_RUN"
+          echo "CONDA_INSTALL=$CONDA_INSTALL"
+          if [ -z "$CONDA_ENV" ] || [ "$CONDA_ENV" != "$CONDA_PREFIX" ]; then
+            echo "FAIL: CONDA_ENV/CONDA_PREFIX not set correctly"
+            exit 1
+          fi
+          case "$CONDA_PREFIX" in
+            "$RUNNER_TEMP"/conda_environment_*) ;;
+            *) echo "FAIL: unexpected CONDA_PREFIX"; exit 1 ;;
+          esac
+          if [ ! -d "$CONDA_PREFIX" ]; then
+            echo "FAIL: conda env dir missing"
+            exit 1
+          fi
+          if [ -z "$CONDA_RUN" ] || [ -z "$CONDA_INSTALL" ]; then
+            echo "FAIL: CONDA_RUN/CONDA_INSTALL not set"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert python version and default packages
+        run: |
+          VER="$($CONDA_RUN python --version 2>&1)"
+          echo "python: $VER"
+          case "$VER" in
+            "Python 3.9."*) ;;
+            *) echo "FAIL: expected Python 3.9"; exit 1 ;;
+          esac
+          CM="$($CONDA_RUN cmake --version | head -n1)"
+          echo "cmake: $CM"
+          case "$CM" in
+            *"3.22"*) ;;
+            *) echo "FAIL: expected cmake 3.22"; exit 1 ;;
+          esac
+          if ! $CONDA_RUN ninja --version; then
+            echo "FAIL: ninja missing"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert conda on PATH and channel priority reset
+        run: |
+          which conda
+          case "$(which conda)" in
+            "$RUNNER_TEMP"/miniconda/bin/conda) ;;
+            *) echo "FAIL: conda not from miniconda install"; exit 1 ;;
+          esac
+          CP="$(conda config --show channel_priority)"
+          echo "channel_priority: $CP"
+          if ! echo "$CP" | grep -qi "disabled\|false"; then
+            echo "FAIL: channel_priority not disabled"
+            exit 1
+          fi
+          echo "PASS"

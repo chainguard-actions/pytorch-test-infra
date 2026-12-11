@@ -1,0 +1,43 @@
+name: Test failure when remote has no nightly branch
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up local fixture remote without nightly
+        run: |
+          set -e
+          git config --global user.email "test@example.com"
+          git config --global user.name "Test User"
+          rm -rf /tmp/nightly-src /tmp/nightly-remote.git
+          git init --bare /tmp/nightly-remote.git
+          git init /tmp/nightly-src
+          cd /tmp/nightly-src
+          git checkout -b main
+          echo "hello" > file.txt
+          git add file.txt
+          git commit -m "main initial"
+          git push /tmp/nightly-remote.git main
+          git config --global url."file:///tmp/nightly-remote.git".insteadOf "https://github.com/actionchain-test/nightly-fixture-missing"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          token: ${{ github.token }}
+          repository: actionchain-test/nightly-fixture-missing
+          ref: main
+          path: nightly-checkout
+      - name: Assert action failed and no nightly branch was created
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: expected failure when nightly branch is missing"; exit 1
+          fi
+          if git -C /tmp/nightly-remote.git rev-parse --verify -q refs/heads/nightly; then
+            echo "FAIL: nightly branch should not exist"; exit 1
+          fi
+          echo "PASS"

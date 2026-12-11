@@ -1,0 +1,45 @@
+name: Test basic chown
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare directory
+        run: |
+          mkdir -p "${{ github.workspace }}/chown-target/sub"
+          echo hello > "${{ github.workspace }}/chown-target/file.txt"
+          echo nested > "${{ github.workspace }}/chown-target/sub/nested.txt"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ github.workspace }}/chown-target
+          ALPINE_IMAGE: alpine
+      - name: Assert step succeeded and files owned by current user
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          DIR="${{ github.workspace }}/chown-target"
+          for f in "$DIR/file.txt" "$DIR/sub/nested.txt"; do
+            if [ ! -f "$f" ]; then
+              echo "FAIL: missing $f"
+              exit 1
+            fi
+          done
+          BAD="$(find "$DIR" \( ! -uid "$(id -u)" -o ! -gid "$(id -g)" \) -print)"
+          if [ -n "$BAD" ]; then
+            echo "FAIL: files not owned by $(id -u):$(id -g):"
+            ls -lnR "$DIR"
+            exit 1
+          fi
+          if [ "$(cat "$DIR/file.txt")" != "hello" ]; then
+            echo "FAIL: content changed"
+            exit 1
+          fi
+          echo "PASS"

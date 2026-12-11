@@ -1,0 +1,33 @@
+name: Test unparseable metrics file is skipped
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock aws CLI and bad file
+        run: |
+          rm -f /tmp/claude_usage.json /tmp/aws-args.txt
+          mkdir -p /tmp/mockbin
+          cat > /tmp/mockbin/aws <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/aws-args.txt
+          exit 0
+          EOF
+          chmod +x /tmp/mockbin/aws
+          echo "/tmp/mockbin" >> "$GITHUB_PATH"
+          printf '[{"type": "result", "duration_ms": 1' > /tmp/bad-metrics.json
+      - id: action
+        uses: .
+        with:
+          metrics-file: /tmp/bad-metrics.json
+      - name: Assert step succeeded and nothing was uploaded
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          [ "$OUTCOME" = "success" ] || { echo "FAIL: expected success"; exit 1; }
+          if [ -f /tmp/aws-args.txt ]; then echo "FAIL: aws was called"; exit 1; fi
+          if [ -f /tmp/claude_usage.json ]; then echo "FAIL: payload written"; exit 1; fi
+          echo "PASS"

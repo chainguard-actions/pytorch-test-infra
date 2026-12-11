@@ -1,0 +1,69 @@
+name: Test Python 3.15 with slashed REF
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      REPOSITORY: actions/checkout
+      REF: release/2.5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake conda (login shells reset PATH, so use /usr/local/bin)
+        run: |
+          SUDO=""
+          if [ "$(id -u)" != "0" ]; then SUDO=sudo; fi
+          cat > /tmp/fake-conda <<'EOF'
+          #!/bin/bash
+          echo "conda $*" >> /tmp/fake-conda.log
+          case "$1" in
+            info) echo "     base environment : /opt/conda  (writable)" ;;
+            --version) echo "conda 24.7.1" ;;
+            create)
+              prev=""
+              for a in "$@"; do
+                if [ "$prev" = "--prefix" ]; then mkdir -p "$a"; fi
+                prev="$a"
+              done
+              ;;
+          esac
+          if [[ "$*" == *"-m pytorch_pkg_helpers"* ]]; then
+            echo "export FAKE_PKG_HELPERS=1"
+          fi
+          exit 0
+          EOF
+          $SUDO install -m 0755 /tmp/fake-conda /usr/local/bin/conda
+          rm -f /tmp/fake-conda.log
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: main
+          submodules: 'false'
+          python-version: '3.15'
+          cuda-version: cu128
+          arch: x86_64
+      - name: Assert ARTIFACT_NAME replaces slashes
+        run: |
+          echo "actual: $ARTIFACT_NAME"
+          if [ "$ARTIFACT_NAME" != "actions_checkout_release_2.5_3.15_cu128_x86_64" ]; then
+            echo "FAIL: expected 'actions_checkout_release_2.5_3.15_cu128_x86_64'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert conda create uses conda-forge and no openssl pin
+        run: |
+          cat /tmp/fake-conda.log
+          LINE="$(grep 'conda_environment_' /tmp/fake-conda.log | grep '^conda create')"
+          echo "build env create: $LINE"
+          for want in "python=3.15" "-c conda-forge"; do
+            if ! echo "$LINE" | grep -qF -- "$want"; then
+              echo "FAIL: missing '$want'"
+              exit 1
+            fi
+          done
+          if echo "$LINE" | grep -qF "openssl="; then
+            echo "FAIL: openssl pin should be cleared for 3.15"
+            exit 1
+          fi
+          echo "PASS"

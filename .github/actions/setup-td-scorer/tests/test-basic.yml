@@ -1,0 +1,30 @@
+name: Test basic setup (python 3.11)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure tools/torchci exists (use fixture if repo lacks it)
+        run: |
+          if [ ! -f tools/torchci/requirements.txt ]; then
+            echo "tools/torchci not present; using fixture package"
+            mkdir -p tools
+            cp -r tests/fixtures/torchci tools/torchci
+            echo "USING_FIXTURE=true" >> "$GITHUB_ENV"
+          else
+            echo "Using real tools/torchci"
+            echo "USING_FIXTURE=false" >> "$GITHUB_ENV"
+          fi
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          VER="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $VER"
+          if [ "$VER" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"

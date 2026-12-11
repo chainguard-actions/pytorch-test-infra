@@ -1,0 +1,70 @@
+name: Test nightly completed callback
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC token + relay test server
+        run: |
+          rm -f /tmp/relay-requests.jsonl /tmp/relay-requests.jsonl.token
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18080 /tmp/relay-requests.jsonl > /tmp/mock-relay.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:18080/health >/dev/null; then echo "server up"; break; fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:18080/health >/dev/null || { cat /tmp/mock-relay.log; exit 1; }
+          echo "ACTIONS_ID_TOKEN_REQUEST_URL=http://127.0.0.1:18080/token?api-version=2.0" >> "$GITHUB_ENV"
+          echo "ACTIONS_ID_TOKEN_REQUEST_TOKEN=local-request-token" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: success
+          event-type: nightly
+          delivery-id: 0123456789abcdef0123456789abcdef01234567
+          job-name: build-cpu
+          test-results: '{"passed": 10, "failed": 1, "skipped": 2}'
+          failed-tests-detail: '[{"name":"test_foo","classname":"TestBar","message":"AssertionError"}]'
+          artifact-url: https://example.com/artifacts/123
+          callback-url: http://127.0.0.1:18080/callback/
+      - name: Assert relay received the expected nightly payload
+        env:
+          WF_NAME: ${{ github.workflow }}
+        run: |
+          cat /tmp/mock-relay.log || true
+          echo "--- recorded requests ---"
+          cat /tmp/relay-requests.jsonl
+          python3 - <<'EOF'
+          import json, os, sys
+          reqs = [json.loads(l) for l in open("/tmp/relay-requests.jsonl") if l.strip()]
+          def fail(msg):
+              print("FAIL:", msg); sys.exit(1)
+          if len(reqs) != 1: fail(f"expected 1 request, got {len(reqs)}")
+          r = reqs[0]
+          if r["path"] != "/callback": fail(f"path {r['path']!r} (trailing slash should be stripped)")
+          if r["auth"] != "Bearer fake-oidc-token-for-tests": fail("bad Authorization header")
+          if r["content_type"] != "application/json": fail("bad content type")
+          b = r["body"]
+          sha = "0123456789abcdef0123456789abcdef01234567"
+          if b.get("event_type") != "nightly": fail(f"event_type {b.get('event_type')!r}")
+          if b.get("delivery_id") != sha: fail("delivery_id mismatch")
+          if b["payload"]["head_sha"] != sha: fail("head_sha mismatch")
+          if b["payload"]["repository"]["full_name"] != "pytorch/pytorch": fail("repository mismatch")
+          if "release_tag" in b: fail("release_tag must not be set for nightly")
+          w = b["workflow"]
+          if w["schema_version"] != "1": fail(f"schema_version {w['schema_version']!r}")
+          if w["status"] != "completed": fail("status")
+          if w["conclusion"] != "success": fail("conclusion")
+          if w["job_name"] != "build-cpu": fail(f"job_name {w['job_name']!r}")
+          if w["name"] != os.environ["WF_NAME"]: fail(f"name {w['name']!r}")
+          if not w["started_at"] or not w["completed_at"]: fail("timestamps missing")
+          if not w["completed_at"].endswith("Z"): fail("completed_at not UTC Z")
+          if w["test_results"] != {"passed": 10, "failed": 1, "skipped": 2}: fail("test_results")
+          if w["failed_tests_detail"][0]["name"] != "test_foo": fail("failed_tests_detail")
+          if w["artifact_url"] != "https://example.com/artifacts/123": fail("artifact_url")
+          if "triage_verdict" in w: fail("triage_verdict should be absent")
+          if not w["run_id"] or not w["check_run_id"]: fail("run ids missing")
+          print("PASS")
+          EOF

@@ -1,0 +1,55 @@
+name: Test late report from file
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC token + relay test server
+        run: |
+          rm -f /tmp/relay-requests.jsonl /tmp/relay-requests.jsonl.token
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18080 /tmp/relay-requests.jsonl > /tmp/mock-relay.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:18080/health >/dev/null; then echo "server up"; break; fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:18080/health >/dev/null || { cat /tmp/mock-relay.log; exit 1; }
+          echo "ACTIONS_ID_TOKEN_REQUEST_URL=http://127.0.0.1:18080/token?api-version=2.0" >> "$GITHUB_ENV"
+          echo "ACTIONS_ID_TOKEN_REQUEST_TOKEN=local-request-token" >> "$GITHUB_ENV"
+      - name: Write triage verdict list file
+        run: |
+          cat > /tmp/verdicts.json <<'EOF'
+          [
+            {"delivery_id": "d1", "workflow_name": "wf", "job_name": "build-npu", "check_run_id": 123,
+             "triage_verdict": {"schema_version": 1, "category": "flake", "confidence": "low", "summary": "flaky"}},
+            {"delivery_id": "d2", "workflow_name": "wf", "job_name": "test-npu",
+             "triage_verdict": {"schema_version": 1, "category": "backend", "confidence": "medium", "summary": "backend bug"}}
+          ]
+          EOF
+      - id: action
+        uses: .
+        with:
+          event-type: late-report
+          triage-verdict-list: '@/tmp/verdicts.json'
+          callback-url: http://127.0.0.1:18080/callback
+      - name: Assert relay received the late report
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          cat /tmp/relay-requests.jsonl
+          python3 - <<'EOF'
+          import json, sys
+          def fail(msg):
+              print("FAIL:", msg); sys.exit(1)
+          reqs = [json.loads(l) for l in open("/tmp/relay-requests.jsonl") if l.strip()]
+          if len(reqs) != 1: fail(f"expected 1 request, got {len(reqs)}")
+          b = reqs[0]["body"]
+          if b.get("event_type") != "late-report": fail("event_type")
+          if "workflow" in b: fail("late report must not carry a workflow object")
+          reps = b.get("reports", [])
+          if [r["job_name"] for r in reps] != ["build-npu", "test-npu"]: fail(f"reports {reps!r}")
+          if reps[0]["triage_verdict"]["category"] != "flake": fail("verdict not passed through")
+          print("PASS")
+          EOF

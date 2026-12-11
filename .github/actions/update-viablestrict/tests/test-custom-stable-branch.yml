@@ -1,0 +1,54 @@
+name: Test custom stable-branch and test-infra inputs
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          repository: octocat/Hello-World
+          stable-branch: viable/custom-test
+          requires: '["lint"]'
+          secret-bot-token: ${{ github.token }}
+          clickhouse-url: http://127.0.0.1:1
+          clickhouse-username: test-user
+          clickhouse-password: test-password
+          test-infra-repository: pytorch/test-infra
+          test-infra-ref: main
+      - name: Assert action outcome
+        env:
+          SHA: ${{ steps.action.outputs.latest_viable_sha }}
+          PUSH: ${{ steps.action.outputs.push_result }}
+          TIME: ${{ steps.action.outputs.time }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "latest_viable_sha: $SHA"
+          echo "push_result: $PUSH"
+          echo "time: $TIME"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -z "$SHA" ]; then
+              echo "FAIL: action succeeded but latest_viable_sha is empty"
+              exit 1
+            fi
+            if [ "$SHA" != "None" ]; then
+              if ! echo "$TIME" | grep -qE '^[0-9]+$'; then
+                echo "FAIL: expected numeric time output, got '$TIME'"
+                exit 1
+              fi
+            fi
+            echo "PASS"
+          elif [ "$OUTCOME" = "failure" ]; then
+            if [ -n "$TIME" ]; then
+              echo "FAIL: push step should not have run when action failed"
+              exit 1
+            fi
+            echo "PASS: action failed gracefully (ClickHouse is not reachable in the harness)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

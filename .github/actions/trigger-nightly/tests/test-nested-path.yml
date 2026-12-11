@@ -1,0 +1,53 @@
+name: Test nightly commit with nested checkout path
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up local fixture remote
+        run: |
+          set -e
+          git config --global user.email "test@example.com"
+          git config --global user.name "Test User"
+          rm -rf /tmp/nightly-src /tmp/nightly-remote.git
+          git init --bare /tmp/nightly-remote.git
+          git init /tmp/nightly-src
+          cd /tmp/nightly-src
+          git checkout -b release
+          echo "release content" > release.txt
+          git add release.txt
+          git commit -m "release commit"
+          git push /tmp/nightly-remote.git release
+          git checkout --orphan nightly
+          git rm -rf . >/dev/null
+          echo "nightly" > n.txt
+          git add n.txt
+          git commit -m "orphan nightly"
+          git push /tmp/nightly-remote.git nightly
+          echo "REL_SHA=$(git rev-parse release)" >> "$GITHUB_ENV"
+          echo "REL_TREE=$(git rev-parse 'release^{tree}')" >> "$GITHUB_ENV"
+          echo "OLD_NIGHTLY=$(git rev-parse nightly)" >> "$GITHUB_ENV"
+          git config --global url."file:///tmp/nightly-remote.git".insteadOf "https://github.com/actionchain-test/nightly-fixture-nested"
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+          repository: actionchain-test/nightly-fixture-nested
+          ref: release
+          path: work/sub/repo
+      - name: Assert results
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/work/sub/repo/release.txt" ]; then
+            echo "FAIL: checkout not at nested path"; exit 1
+          fi
+          NEW=$(git -C /tmp/nightly-remote.git rev-parse nightly)
+          PARENT=$(git -C /tmp/nightly-remote.git rev-parse "nightly^")
+          TREE=$(git -C /tmp/nightly-remote.git rev-parse "nightly^{tree}")
+          MSG=$(git -C /tmp/nightly-remote.git log -1 --format=%s nightly)
+          echo "new=$NEW parent=$PARENT tree=$TREE msg=$MSG"
+          [ "$PARENT" = "$OLD_NIGHTLY" ] || { echo "FAIL: parent mismatch"; exit 1; }
+          [ "$TREE" = "$REL_TREE" ] || { echo "FAIL: tree mismatch"; exit 1; }
+          echo "$MSG" | grep -qE "^[0-9]{4}-[0-9]{2}-[0-9]{2} nightly release \(${REL_SHA}\)$" || { echo "FAIL: message mismatch"; exit 1; }
+          echo "PASS"

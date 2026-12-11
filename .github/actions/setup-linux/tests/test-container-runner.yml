@@ -1,0 +1,92 @@
+name: Test container runner (/.incontainer present skips docker daemon/cleanup)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Mark as container runner
+        run: |
+          touch /.incontainer 2>/dev/null || sudo touch /.incontainer
+          ls -la /.incontainer
+      - name: Install fake curl/aws/docker/sudo on PATH
+        run: |
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          LOG="$RUNNER_TEMP/fake-log"
+          mkdir -p "$FAKEBIN" "$LOG"
+          : > "$LOG/docker.log"
+
+          cat > "$FAKEBIN/curl" <<'EOF'
+          #!/bin/bash
+          case "$*" in
+            *api/token*) echo "fake-token" ;;
+            *meta-data/*) echo "fake-value" ;;
+            *) exit 22 ;;
+          esac
+          EOF
+
+          cat > "$FAKEBIN/aws" <<'EOF'
+          #!/bin/bash
+          case "$*" in
+            "sts get-caller-identity"*)
+              printf '{\n    "Account": "210987654321",\n    "Arn": "x"\n}\n'
+              ;;
+            "ecr get-login-password"*) echo "pw" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+
+          cat > "$FAKEBIN/docker" <<EOF
+          #!/bin/bash
+          echo "\$*" >> "$LOG/docker.log"
+          [ "\$1" = "login" ] && cat > /dev/null
+          exit 0
+          EOF
+
+          cat > "$FAKEBIN/sudo" <<'EOF'
+          #!/bin/bash
+          exec "$@"
+          EOF
+
+          chmod +x "$FAKEBIN"/*
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert ECR login happened but cleanup was skipped
+        run: |
+          LOG="$RUNNER_TEMP/fake-log"
+          cat "$LOG/docker.log"
+          if ! grep -q "login --username AWS --password-stdin 210987654321.dkr.ecr.us-east-1.amazonaws.com" "$LOG/docker.log"; then
+            echo "FAIL: docker login not called with expected registry"
+            exit 1
+          fi
+          if grep -q "system prune" "$LOG/docker.log"; then
+            echo "FAIL: docker prune should be skipped in container runner"
+            exit 1
+          fi
+          if grep -q "^version" "$LOG/docker.log"; then
+            echo "FAIL: docker daemon check should be skipped in container runner"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert GPU_FLAG matches presence of /dev/nvidiaN
+        run: |
+          echo "GPU_FLAG=${GPU_FLAG:-}"
+          if compgen -G "/dev/nvidia[0-9]" > /dev/null; then
+            [ "${GPU_FLAG:-}" = "--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all" ] || { echo "FAIL: GPU_FLAG expected"; exit 1; }
+          else
+            [ -z "${GPU_FLAG:-}" ] || { echo "FAIL: GPU_FLAG should be unset"; exit 1; }
+          fi
+          echo "PASS"
+      - name: Assert runner directories exported
+        run: |
+          [ "$RUNNER_ARTIFACT_DIR" = "$RUNNER_TEMP/artifacts" ] && [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL: RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"; exit 1; }
+          [ "$RUNNER_TEST_RESULTS_DIR" = "$RUNNER_TEMP/test-results" ] && [ -d "$RUNNER_TEST_RESULTS_DIR" ] || { echo "FAIL: RUNNER_TEST_RESULTS_DIR"; exit 1; }
+          [ "$RUNNER_DOCS_DIR" = "$RUNNER_TEMP/docs" ] && [ -d "$RUNNER_DOCS_DIR" ] || { echo "FAIL: RUNNER_DOCS_DIR"; exit 1; }
+          echo "PASS"
+      - name: Cleanup marker
+        if: always()
+        run: rm -f /.incontainer 2>/dev/null || sudo rm -f /.incontainer || true

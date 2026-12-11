@@ -1,0 +1,28 @@
+name: Test CONDA_RUN wrapper from build env file is used
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare build env file and script
+        run: |
+          echo 'export CONDA_RUN="env WRAPPED_BY_CONDA_RUN=yes"' > "$RUNNER_TEMP/build_env.sh"
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/build_env.sh" >> "$GITHUB_ENV"
+          cat > "$GITHUB_WORKSPACE/act-wrap-script.sh" <<'EOF'
+          echo "wrapped=${WRAPPED_BY_CONDA_RUN:-no}" > "$RUNNER_TEMP/wrap-marker.txt"
+          EOF
+      - id: action
+        uses: .
+        with:
+          script: act-wrap-script.sh
+      - name: Assert CONDA_RUN wrapper applied
+        run: |
+          ACTUAL="$(cat "$RUNNER_TEMP/wrap-marker.txt" 2>/dev/null || true)"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "wrapped=yes" ]; then
+            echo "FAIL: expected 'wrapped=yes'"
+            exit 1
+          fi
+          echo "PASS"

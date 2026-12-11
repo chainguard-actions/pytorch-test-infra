@@ -1,0 +1,35 @@
+name: Test basic script run without cache
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare build env file and script
+        run: |
+          cat > "$RUNNER_TEMP/build_env.sh" <<'EOF'
+          export CONDA_RUN=""
+          export BUILD_ENV_MARKER="sourced-ok"
+          EOF
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/build_env.sh" >> "$GITHUB_ENV"
+          cat > "$GITHUB_WORKSPACE/act-test-script.sh" <<'EOF'
+          echo "script-ran:${BUILD_ENV_MARKER}" > "$RUNNER_TEMP/script-marker.txt"
+          EOF
+      - id: action
+        uses: .
+        with:
+          script: act-test-script.sh
+      - name: Assert script ran and env file was sourced
+        run: |
+          if [ ! -f "$RUNNER_TEMP/script-marker.txt" ]; then
+            echo "FAIL: marker not found"
+            exit 1
+          fi
+          ACTUAL="$(cat "$RUNNER_TEMP/script-marker.txt")"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "script-ran:sourced-ok" ]; then
+            echo "FAIL: expected 'script-ran:sourced-ok'"
+            exit 1
+          fi
+          echo "PASS"

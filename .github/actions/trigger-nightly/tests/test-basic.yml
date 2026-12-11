@@ -1,0 +1,80 @@
+name: Test basic nightly commit creation
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up local fixture remote (redirects the fake GitHub URL to a local bare repo)
+        run: |
+          set -e
+          git config --global user.email "test@example.com"
+          git config --global user.name "Test User"
+          rm -rf /tmp/nightly-src /tmp/nightly-remote.git
+          git init --bare /tmp/nightly-remote.git
+          git init /tmp/nightly-src
+          cd /tmp/nightly-src
+          git checkout -b main
+          echo "hello" > file.txt
+          git add file.txt
+          git commit -m "main initial"
+          echo "world" >> file.txt
+          git commit -am "main second"
+          git push /tmp/nightly-remote.git main
+          git checkout -b nightly HEAD~1
+          echo "old nightly" > nightly.txt
+          git add nightly.txt
+          git commit -m "old nightly"
+          git push /tmp/nightly-remote.git nightly
+          echo "MAIN_SHA=$(git rev-parse main)" >> "$GITHUB_ENV"
+          echo "MAIN_TREE=$(git rev-parse 'main^{tree}')" >> "$GITHUB_ENV"
+          echo "OLD_NIGHTLY=$(git rev-parse nightly)" >> "$GITHUB_ENV"
+          # Never touch a real GitHub repo: route the fake repo URL to the local bare repo
+          git config --global url."file:///tmp/nightly-remote.git".insteadOf "https://github.com/actionchain-test/nightly-fixture-nonexistent"
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+          repository: actionchain-test/nightly-fixture-nonexistent
+          ref: main
+          path: nightly-checkout
+      - name: Assert checkout landed in path
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/nightly-checkout/file.txt" ]; then
+            echo "FAIL: checked-out file missing"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert nightly branch was updated correctly
+        run: |
+          NEW=$(git -C /tmp/nightly-remote.git rev-parse nightly)
+          echo "old nightly: $OLD_NIGHTLY  new nightly: $NEW"
+          if [ "$NEW" = "$OLD_NIGHTLY" ]; then
+            echo "FAIL: nightly not updated"; exit 1
+          fi
+          PARENT=$(git -C /tmp/nightly-remote.git rev-parse "nightly^")
+          echo "parent: $PARENT"
+          if [ "$PARENT" != "$OLD_NIGHTLY" ]; then
+            echo "FAIL: parent should be old nightly"; exit 1
+          fi
+          TREE=$(git -C /tmp/nightly-remote.git rev-parse "nightly^{tree}")
+          echo "tree: $TREE expected: $MAIN_TREE"
+          if [ "$TREE" != "$MAIN_TREE" ]; then
+            echo "FAIL: tree should match main's tree"; exit 1
+          fi
+          MSG=$(git -C /tmp/nightly-remote.git log -1 --format=%s nightly)
+          echo "message: $MSG"
+          EXPECTED="$(date +%Y-%m-%d) nightly release (${MAIN_SHA})"
+          if [ "$MSG" != "$EXPECTED" ]; then
+            # tolerate date rollover across midnight
+            if ! echo "$MSG" | grep -qE "^[0-9]{4}-[0-9]{2}-[0-9]{2} nightly release \(${MAIN_SHA}\)$"; then
+              echo "FAIL: unexpected message, expected '$EXPECTED'"; exit 1
+            fi
+          fi
+          AUTHOR=$(git -C /tmp/nightly-remote.git log -1 --format='%an <%ae>' nightly)
+          echo "author: $AUTHOR"
+          if [ "$AUTHOR" != "pytorchbot <pytorchbot@pytorch.com>" ]; then
+            echo "FAIL: unexpected author"; exit 1
+          fi
+          echo "PASS"

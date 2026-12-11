@@ -1,0 +1,41 @@
+name: Test requirements and editable install of tools/torchci
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure tools/torchci exists (use fixture if repo lacks it)
+        run: |
+          if [ ! -f tools/torchci/requirements.txt ]; then
+            echo "tools/torchci not present; using fixture package"
+            mkdir -p tools
+            cp -r tests/fixtures/torchci tools/torchci
+            echo "USING_FIXTURE=true" >> "$GITHUB_ENV"
+          else
+            echo "Using real tools/torchci"
+            echo "USING_FIXTURE=false" >> "$GITHUB_ENV"
+          fi
+      - id: action
+        uses: .
+      - name: Assert tools/torchci installed in editable mode
+        run: |
+          python -m pip list --editable 2>/dev/null | tee /tmp/editable.txt
+          python -m pip list -v --editable 2>/dev/null | tee /tmp/editable-v.txt
+          if ! grep -q "tools/torchci" /tmp/editable-v.txt; then
+            echo "FAIL: no editable install located at tools/torchci"
+            exit 1
+          fi
+          echo "PASS: editable install found"
+      - name: Assert fixture requirements and package importable
+        if: env.USING_FIXTURE == 'true'
+        run: |
+          python -c "import six; print('six', six.__version__)" || { echo "FAIL: requirement six not installed"; exit 1; }
+          OUT="$(python -c 'import torchci_fixture; print(torchci_fixture.MARKER)')"
+          echo "marker: $OUT"
+          if [ "$OUT" != "torchci-fixture-ok" ]; then
+            echo "FAIL: fixture package not importable"
+            exit 1
+          fi
+          echo "PASS"

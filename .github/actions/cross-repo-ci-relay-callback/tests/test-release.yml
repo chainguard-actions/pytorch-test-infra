@@ -1,0 +1,55 @@
+name: Test release callback with triage verdict
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC token + relay test server
+        run: |
+          rm -f /tmp/relay-requests.jsonl /tmp/relay-requests.jsonl.token
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 18080 /tmp/relay-requests.jsonl > /tmp/mock-relay.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:18080/health >/dev/null; then echo "server up"; break; fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:18080/health >/dev/null || { cat /tmp/mock-relay.log; exit 1; }
+          echo "ACTIONS_ID_TOKEN_REQUEST_URL=http://127.0.0.1:18080/token?api-version=2.0" >> "$GITHUB_ENV"
+          echo "ACTIONS_ID_TOKEN_REQUEST_TOKEN=local-request-token" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: failure
+          event-type: release
+          delivery-id: fedcba9876543210fedcba9876543210fedcba98
+          release-tag: v2.9.0-rc1
+          triage-verdict: '{"schema_version": 1, "category": "upstream", "confidence": "high", "summary": "aten::foo lost its out= overload"}'
+          callback-url: http://127.0.0.1:18080/callback
+      - name: Assert relay received the release payload
+        run: |
+          echo "--- token requests ---"
+          cat /tmp/relay-requests.jsonl.token
+          echo "--- recorded requests ---"
+          cat /tmp/relay-requests.jsonl
+          python3 - <<'EOF'
+          import json, sys
+          def fail(msg):
+              print("FAIL:", msg); sys.exit(1)
+          toks = [json.loads(l) for l in open("/tmp/relay-requests.jsonl.token") if l.strip()]
+          if not toks: fail("OIDC token was never requested")
+          if "audience=pytorch-cross-repo-ci-relay" not in toks[-1]["path"]: fail("wrong OIDC audience")
+          reqs = [json.loads(l) for l in open("/tmp/relay-requests.jsonl") if l.strip()]
+          if len(reqs) != 1: fail(f"expected 1 request, got {len(reqs)}")
+          b = reqs[0]["body"]
+          if b.get("event_type") != "release": fail("event_type")
+          if b.get("release_tag") != "v2.9.0-rc1": fail(f"release_tag {b.get('release_tag')!r}")
+          if b.get("delivery_id") != "fedcba9876543210fedcba9876543210fedcba98": fail("delivery_id")
+          w = b["workflow"]
+          if w["conclusion"] != "failure": fail("conclusion")
+          if w["job_name"] != "test": fail(f"default job_name should be github.job 'test', got {w['job_name']!r}")
+          tv = w.get("triage_verdict")
+          if not tv or tv.get("category") != "upstream" or tv.get("confidence") != "high": fail(f"triage_verdict {tv!r}")
+          print("PASS")
+          EOF

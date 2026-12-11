@@ -1,0 +1,37 @@
+name: Test cache-path set with cache miss runs script
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare build env file and script
+        run: |
+          echo 'export CONDA_RUN=""' > "$RUNNER_TEMP/build_env.sh"
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/build_env.sh" >> "$GITHUB_ENV"
+          mkdir -p "$GITHUB_WORKSPACE/act-cache-dir"
+          cat > "$GITHUB_WORKSPACE/act-cache-script.sh" <<'EOF'
+          echo "built" > "$GITHUB_WORKSPACE/act-cache-dir/out.txt"
+          echo "ran" > "$RUNNER_TEMP/cache-marker.txt"
+          EOF
+          echo "UNIQUE_KEY=act-test-${GITHUB_RUN_ID:-0}-$(date +%s%N)" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          cache-path: act-cache-dir
+          cache-key: ${{ env.UNIQUE_KEY }}
+          script: act-cache-script.sh
+      - name: Assert script ran on cache miss
+        run: |
+          ACTUAL="$(cat "$RUNNER_TEMP/cache-marker.txt" 2>/dev/null || true)"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ran" ]; then
+            echo "FAIL: expected script to run on cache miss"
+            exit 1
+          fi
+          if [ ! -f "$GITHUB_WORKSPACE/act-cache-dir/out.txt" ]; then
+            echo "FAIL: script output missing"
+            exit 1
+          fi
+          echo "PASS"

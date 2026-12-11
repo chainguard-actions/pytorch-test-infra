@@ -1,0 +1,148 @@
+name: Test basic usage (non-container runner, mocked EC2/AWS/docker)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure non-container runner markers are absent
+        run: |
+          if [ -f /.inarc ] || [ -f /.incontainer ]; then
+            rm -f /.inarc /.incontainer 2>/dev/null || sudo rm -f /.inarc /.incontainer
+          fi
+      - name: Install fake curl/aws/docker/sudo/systemctl/lspci on PATH
+        run: |
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          LOG="$RUNNER_TEMP/fake-log"
+          mkdir -p "$FAKEBIN" "$LOG"
+          : > "$LOG/docker.log"
+          : > "$LOG/curl.log"
+
+          cat > "$FAKEBIN/curl" <<EOF
+          #!/bin/bash
+          echo "\$*" >> "$LOG/curl.log"
+          case "\$*" in
+            *api/token*) echo "fake-token" ;;
+            *meta-data/ami-id*) echo "ami-0123456789abcdef0" ;;
+            *meta-data/instance-id*) echo "i-0fedcba9876543210" ;;
+            *meta-data/instance-type*) echo "c5.large" ;;
+            *) echo "unexpected curl call: \$*" >&2; exit 22 ;;
+          esac
+          EOF
+
+          cat > "$FAKEBIN/aws" <<'EOF'
+          #!/bin/bash
+          case "$*" in
+            "sts get-caller-identity"*)
+              cat <<'JSON'
+          {
+              "UserId": "AIDAEXAMPLE",
+              "Account": "123456789012",
+              "Arn": "arn:aws:iam::123456789012:user/test"
+          }
+          JSON
+              ;;
+            "ecr get-login-password"*) echo "fake-ecr-password" ;;
+            *) echo "unexpected aws call: $*" >&2; exit 1 ;;
+          esac
+          EOF
+
+          cat > "$FAKEBIN/docker" <<EOF
+          #!/bin/bash
+          echo "\$*" >> "$LOG/docker.log"
+          case "\$1" in
+            login) cat > "$LOG/docker-login-stdin" ;;
+            ps) ;;
+          esac
+          exit 0
+          EOF
+
+          cat > "$FAKEBIN/sudo" <<'EOF'
+          #!/bin/bash
+          exec "$@"
+          EOF
+
+          cat > "$FAKEBIN/systemctl" <<'EOF'
+          #!/bin/bash
+          exit 0
+          EOF
+
+          cat > "$FAKEBIN/lspci" <<'EOF'
+          #!/bin/bash
+          echo "00:00.0 Host bridge: Intel Corporation 440FX"
+          EOF
+
+          # strip heredoc indentation-safe shebangs (cat with leading spaces removed by YAML block)
+          chmod +x "$FAKEBIN"/*
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert EC2 metadata was queried
+        run: |
+          LOG="$RUNNER_TEMP/fake-log"
+          cat "$LOG/curl.log"
+          for c in ami-id instance-id instance-type; do
+            if ! grep -q "meta-data/$c" "$LOG/curl.log"; then
+              echo "FAIL: metadata category $c not queried"
+              exit 1
+            fi
+          done
+          echo "PASS"
+      - name: Assert ECR login used account from STS
+        run: |
+          LOG="$RUNNER_TEMP/fake-log"
+          cat "$LOG/docker.log"
+          if ! grep -q -- "login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com" "$LOG/docker.log"; then
+            echo "FAIL: docker login not called with expected registry"
+            exit 1
+          fi
+          if [ "$(cat "$LOG/docker-login-stdin")" != "fake-ecr-password" ]; then
+            echo "FAIL: password not piped to docker login"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert docker cleanup ran (non-container runner)
+        run: |
+          LOG="$RUNNER_TEMP/fake-log"
+          if ! grep -q "system prune -af" "$LOG/docker.log"; then
+            echo "FAIL: docker system prune -af not called"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert github env preserved
+        run: |
+          F="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          if [ ! -f "$F" ]; then
+            echo "FAIL: $F not created"
+            exit 1
+          fi
+          for p in '^GITHUB' '^CI' '^RUNNER'; do
+            if ! grep -q "$p" "$F"; then
+              echo "FAIL: no $p lines in $F"
+              exit 1
+            fi
+          done
+          echo "PASS"
+      - name: Assert runner directories exported
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          echo "RUNNER_DOCS_DIR=$RUNNER_DOCS_DIR"
+          [ "$RUNNER_ARTIFACT_DIR" = "$RUNNER_TEMP/artifacts" ] || { echo "FAIL: RUNNER_ARTIFACT_DIR"; exit 1; }
+          [ "$RUNNER_TEST_RESULTS_DIR" = "$RUNNER_TEMP/test-results" ] || { echo "FAIL: RUNNER_TEST_RESULTS_DIR"; exit 1; }
+          [ "$RUNNER_DOCS_DIR" = "$RUNNER_TEMP/docs" ] || { echo "FAIL: RUNNER_DOCS_DIR"; exit 1; }
+          for d in "$RUNNER_ARTIFACT_DIR" "$RUNNER_TEST_RESULTS_DIR" "$RUNNER_DOCS_DIR"; do
+            [ -d "$d" ] || { echo "FAIL: $d missing"; exit 1; }
+          done
+          echo "PASS"
+      - name: Assert GPU_FLAG not set (no NVIDIA in lspci)
+        run: |
+          echo "GPU_FLAG=${GPU_FLAG:-}"
+          if [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG unexpectedly set"
+            exit 1
+          fi
+          echo "PASS"

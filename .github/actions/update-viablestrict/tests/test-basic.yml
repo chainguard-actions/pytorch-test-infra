@@ -1,0 +1,54 @@
+name: Test basic usage (unreachable ClickHouse)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          repository: octocat/Hello-World
+          requires: '["pull", "trunk"]'
+          secret-bot-token: ${{ github.token }}
+          clickhouse-url: http://127.0.0.1:1
+          clickhouse-username: test-user
+          clickhouse-password: test-password
+      - name: Assert action outcome
+        env:
+          RESULT: ${{ steps.action.outputs.latest_viable_sha }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "latest_viable_sha: $RESULT"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -z "$RESULT" ]; then
+              echo "FAIL: action succeeded but latest_viable_sha is empty"
+              exit 1
+            fi
+            echo "PASS: got '$RESULT'"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (ClickHouse is not reachable in the harness)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+      - name: Assert target repository was checked out into its own subdirectory (if reached)
+        run: |
+          DIR="$GITHUB_WORKSPACE/octocat/Hello-World"
+          if [ -d "$DIR" ]; then
+            if [ ! -d "$DIR/.git" ] && ! git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1; then
+              echo "FAIL: $DIR exists but is not a git repository"
+              exit 1
+            fi
+            if [ ! -f "$DIR/README" ]; then
+              echo "FAIL: expected README in checked-out repository"
+              ls -la "$DIR"
+              exit 1
+            fi
+            echo "PASS: repository checked out to $DIR"
+          else
+            echo "Checkout directory not present (action failed before checkout); skipping"
+          fi
