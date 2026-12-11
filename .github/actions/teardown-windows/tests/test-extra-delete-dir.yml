@@ -1,0 +1,61 @@
+name: Test teardown with extra-delete-dir set
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install a recording 'powershell' shim (act runs on Linux, no Windows PowerShell/CIM)
+        run: |
+          set -e
+          LOG=/tmp/teardown-shim
+          rm -rf "$LOG"
+          mkdir -p "$LOG" /tmp/teardown-bin /tmp/extra-dir
+          cat > /tmp/teardown-bin/powershell <<'EOF'
+          #!/bin/bash
+          LOG=/tmp/teardown-shim
+          mkdir -p "$LOG"
+          echo "$*" >> "$LOG/invocations.log"
+          n=$(wc -l < "$LOG/invocations.log" | tr -d ' ')
+          for a in "$@"; do
+            p="${a//\'/}"
+            p="${p//\"/}"
+            if [ -f "$p" ]; then
+              cp "$p" "$LOG/script-$n.ps1"
+            fi
+          done
+          exit 0
+          EOF
+          chmod +x /tmp/teardown-bin/powershell
+          echo "/tmp/teardown-bin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          extra-delete-dir: /tmp/extra-dir
+      - name: Assert both teardown steps ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          LOG=/tmp/teardown-shim
+          echo "outcome: $OUTCOME"
+          echo "invocations:"; cat "$LOG/invocations.log" || true
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: action did not succeed"
+            exit 1
+          fi
+          COUNT=$(wc -l < "$LOG/invocations.log" | tr -d ' ')
+          if [ "$COUNT" != "2" ]; then
+            echo "FAIL: expected 2 powershell invocations, got $COUNT"
+            exit 1
+          fi
+          ALL="$(cat "$LOG"/script-*.ps1 2>/dev/null)"
+          if ! echo "$ALL" | grep -q "Get-SSH-Users"; then
+            echo "FAIL: session-drain script not executed"
+            exit 1
+          fi
+          if ! echo "$ALL" | grep -q "Get-SSH-Sessions"; then
+            echo "FAIL: kill-sessions script not executed"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,59 @@
+name: Test release callback with failure details and triage verdict
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock OIDC endpoint and relay
+        id: mock
+        run: |
+          REC=/tmp/mock-relay
+          rm -rf "$REC"; mkdir -p "$REC"
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" "$REC" > /tmp/mock-relay-server.log 2>&1 &
+          for i in $(seq 1 30); do [ -s "$REC/port" ] && break; sleep 1; done
+          PORT="$(cat "$REC/port")"
+          curl -sf "http://127.0.0.1:$PORT/health" || { cat /tmp/mock-relay-server.log; exit 1; }
+          echo "ACTIONS_ID_TOKEN_REQUEST_URL=http://127.0.0.1:$PORT/token?api-version=2.0" >> "$GITHUB_ENV"
+          echo "ACTIONS_ID_TOKEN_REQUEST_TOKEN=mock-request-token" >> "$GITHUB_ENV"
+          echo "url=http://127.0.0.1:$PORT" >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: failure
+          event-type: release
+          delivery-id: fedcba9876543210fedcba9876543210fedcba98
+          release-tag: v2.9.0-rc1
+          job-name: build-npu
+          failed-tests-detail: '[{"name":"test_foo","classname":"TestBar","message":"AssertionError"}]'
+          triage-verdict: '{"schema_version":1,"category":"upstream","confidence":"high","summary":"aten::foo changed"}'
+          callback-url: ${{ steps.mock.outputs.url }}/callback
+      - name: Assert callback payload
+        run: |
+          python3 - <<'EOF'
+          import json, glob, sys
+          files = sorted(glob.glob("/tmp/mock-relay/req-*.json"))
+          if len(files) != 1:
+              sys.exit(f"FAIL: expected exactly 1 callback request, got {len(files)}")
+          body = json.load(open(files[0]))["body"]
+          print(json.dumps(body, indent=2))
+          def check(cond, msg):
+              if not cond:
+                  sys.exit("FAIL: " + msg)
+          check(body["event_type"] == "release", "event_type")
+          check(body["release_tag"] == "v2.9.0-rc1", "release_tag")
+          check(body["delivery_id"] == "fedcba9876543210fedcba9876543210fedcba98", "delivery_id")
+          wf = body["workflow"]
+          check(wf["conclusion"] == "failure", "conclusion")
+          check(wf["job_name"] == "build-npu", "job_name")
+          check(wf["failed_tests_detail"] == [{"name": "test_foo", "classname": "TestBar", "message": "AssertionError"}], "failed_tests_detail")
+          tv = wf["triage_verdict"]
+          check(tv["category"] == "upstream" and tv["confidence"] == "high" and tv["schema_version"] == 1, "triage_verdict")
+          check("test_results" not in wf and "artifact_url" not in wf, "unexpected optional fields")
+          print("PASS")
+          EOF

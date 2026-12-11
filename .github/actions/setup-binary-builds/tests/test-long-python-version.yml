@@ -1,0 +1,49 @@
+name: Test long python version and slashed ref in artifact name
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Stage pkg-helpers where the action expects it
+        run: |
+          set -eux
+          mkdir -p "$GITHUB_WORKSPACE/test-infra/tools"
+          rm -rf "$GITHUB_WORKSPACE/test-infra/tools/pkg-helpers"
+          cp -r "$GITHUB_WORKSPACE/tests/fixtures/pkg-helpers" "$GITHUB_WORKSPACE/test-infra/tools/pkg-helpers"
+      - id: action
+        uses: .
+        env:
+          REPOSITORY: actions/checkout
+          REF: refs/heads/main
+        with:
+          repository: actions/checkout
+          ref: main
+          submodules: "false"
+          setup-miniconda: "true"
+          python-version: "3.12.7"
+          cuda-version: cu126
+          arch: x86_64
+      - name: Assert artifact name uses short python version and no slashes
+        run: |
+          echo "ARTIFACT_NAME: ${ARTIFACT_NAME:-}"
+          if [ "${ARTIFACT_NAME:-}" != "actions_checkout_refs_heads_main_3.12_cu126_x86_64" ]; then
+            echo "FAIL: expected actions_checkout_refs_heads_main_3.12_cu126_x86_64"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert conda env has requested python
+        run: |
+          echo "CONDA_ENV: ${CONDA_ENV:-}"
+          if [ -z "${CONDA_ENV:-}" ] || [ ! -x "$CONDA_ENV/bin/python" ]; then
+            echo "FAIL: conda env python not found"
+            exit 1
+          fi
+          VER="$("$CONDA_ENV/bin/python" -c 'import platform; print(platform.python_version())')"
+          echo "python: $VER"
+          if [ "$VER" != "3.12.7" ]; then
+            echo "FAIL: expected python 3.12.7"
+            exit 1
+          fi
+          echo "PASS"

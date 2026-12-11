@@ -1,0 +1,50 @@
+name: Test pip requirements file is installed (mocked brew/macOS)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake brew and fake Homebrew python
+        run: |
+          set -e
+          rm -f /tmp/fake-brew.log /tmp/fake-python.log /tmp/fake-venv-python.log
+          mkdir -p /tmp/fake-bin /tmp/fake-brew-prefix/bin
+          cat > /tmp/fake-bin/brew <<'BREWEOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/fake-brew.log
+          if [ "$1" = "--prefix" ]; then
+            echo /tmp/fake-brew-prefix
+          fi
+          exit 0
+          BREWEOF
+          chmod +x /tmp/fake-bin/brew
+          cat > /tmp/fake-brew-prefix/bin/python3.12 <<'PYEOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/fake-python.log
+          if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+            mkdir -p "$3/bin"
+            printf '#!/bin/sh\necho "$*" >> /tmp/fake-venv-python.log\nexit 0\n' > "$3/bin/python"
+            chmod +x "$3/bin/python"
+            exit 0
+          fi
+          exit 1
+          PYEOF
+          chmod +x /tmp/fake-brew-prefix/bin/python3.12
+          echo /tmp/fake-bin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        env:
+          NODE_OPTIONS: --require ${{ github.workspace }}/tests/fixtures/fake-darwin.js
+        with:
+          python-version: "3.12"
+          pip-requirements-file: tests/fixtures/requirements.txt
+      - name: Assert requirements installed into the venv
+        run: |
+          echo "VENV_PATH: ${VENV_PATH:-<unset>}"
+          echo "--- venv python log ---"; cat /tmp/fake-venv-python.log || true
+          [ -n "${VENV_PATH:-}" ] || { echo "FAIL: VENV_PATH not exported"; exit 1; }
+          grep -qx -- "-m pip install -r tests/fixtures/requirements.txt" /tmp/fake-venv-python.log \
+            || { echo "FAIL: pip install -r not invoked with the venv python"; exit 1; }
+          echo "PASS"

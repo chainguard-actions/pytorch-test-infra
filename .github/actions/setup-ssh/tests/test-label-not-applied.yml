@@ -1,0 +1,36 @@
+name: Test activate-with-label skips when label not present
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Seed authorized_keys with sentinel
+        run: |
+          mkdir -p ~/.ssh
+          echo "sentinel-key-do-not-touch" > ~/.ssh/authorized_keys
+      - id: action
+        uses: .
+        with:
+          github-secret: ${{ github.token }}
+          activate-with-label: "true"
+          label: "with-ssh-test-label"
+          remove-existing-keys: "false"
+          fail-silently: "false"
+      - name: Assert action succeeded and did not touch keys
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success (no PR label under workflow_dispatch => skip)"
+            exit 1
+          fi
+          echo "authorized_keys content:"
+          cat ~/.ssh/authorized_keys
+          if ! grep -q "sentinel-key-do-not-touch" ~/.ssh/authorized_keys; then
+            echo "FAIL: sentinel key was removed"
+            exit 1
+          fi
+          echo "PASS"

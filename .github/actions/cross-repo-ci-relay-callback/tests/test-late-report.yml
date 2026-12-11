@@ -1,0 +1,57 @@
+name: Test late-report triage verdict list
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start mock OIDC endpoint and relay
+        id: mock
+        run: |
+          REC=/tmp/mock-relay
+          rm -rf "$REC"; mkdir -p "$REC"
+          nohup python3 "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" "$REC" > /tmp/mock-relay-server.log 2>&1 &
+          for i in $(seq 1 30); do [ -s "$REC/port" ] && break; sleep 1; done
+          PORT="$(cat "$REC/port")"
+          curl -sf "http://127.0.0.1:$PORT/health" || { cat /tmp/mock-relay-server.log; exit 1; }
+          echo "ACTIONS_ID_TOKEN_REQUEST_URL=http://127.0.0.1:$PORT/token?api-version=2.0" >> "$GITHUB_ENV"
+          echo "ACTIONS_ID_TOKEN_REQUEST_TOKEN=mock-request-token" >> "$GITHUB_ENV"
+          echo "url=http://127.0.0.1:$PORT" >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        with:
+          event-type: late-report
+          triage-verdict-list: >-
+            [{"delivery_id":"abc123","workflow_name":"CI","job_name":"build-npu","check_run_id":123456789,
+              "triage_verdict":{"schema_version":1,"category":"flake","confidence":"low","summary":"network blip"}},
+             {"delivery_id":"abc123","workflow_name":"CI","job_name":"test-npu",
+              "triage_verdict":{"schema_version":1,"category":"backend","confidence":"medium","summary":"kernel bug"}}]
+          callback-url: ${{ steps.mock.outputs.url }}/callback
+      - name: Assert late-report payload
+        run: |
+          python3 - <<'EOF'
+          import json, glob, sys
+          files = sorted(glob.glob("/tmp/mock-relay/req-*.json"))
+          if len(files) != 1:
+              sys.exit(f"FAIL: expected exactly 1 request, got {len(files)}")
+          rec = json.load(open(files[0]))
+          body = rec["body"]
+          print(json.dumps(body, indent=2))
+          def check(cond, msg):
+              if not cond:
+                  sys.exit("FAIL: " + msg)
+          check(rec["auth"] == "Bearer mock-oidc-token-abc123", "Authorization header")
+          check(set(body.keys()) == {"event_type", "reports"}, f"unexpected keys {sorted(body)}")
+          check(body["event_type"] == "late-report", "event_type")
+          reports = body["reports"]
+          check(len(reports) == 2, "expected 2 reports")
+          check(reports[0]["job_name"] == "build-npu" and reports[0]["check_run_id"] == 123456789, "report 0")
+          check(reports[1]["job_name"] == "test-npu", "report 1")
+          check(reports[1]["triage_verdict"]["category"] == "backend", "report 1 verdict")
+          check("workflow" not in body, "late report must not carry this job's workflow")
+          print("PASS")
+          EOF

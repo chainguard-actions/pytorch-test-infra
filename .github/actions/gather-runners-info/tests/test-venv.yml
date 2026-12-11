@@ -1,0 +1,42 @@
+name: Test with venv input
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create virtual environment
+        run: |
+          if ! python3 -m venv /tmp/test-venv; then
+            (sudo apt-get update && sudo apt-get install -y python3-venv) || \
+              (apt-get update && apt-get install -y python3-venv)
+            rm -rf /tmp/test-venv
+            python3 -m venv /tmp/test-venv
+          fi
+          test -f /tmp/test-venv/bin/activate
+      - id: action
+        uses: .
+        with:
+          venv: /tmp/test-venv/bin/activate
+      - name: Assert packages installed into the venv
+        run: |
+          if ! /tmp/test-venv/bin/python -c 'import psutil; print(psutil.__version__)' | grep -q '^7.0.0$'; then
+            echo "FAIL: psutil 7.0.0 not installed in the venv"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert runners-info is non-empty valid JSON
+        env:
+          ACTUAL: ${{ steps.action.outputs.runners-info }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ -z "$ACTUAL" ]; then
+            echo "FAIL: runners-info output is empty"
+            exit 1
+          fi
+          if ! printf '%s' "$ACTUAL" | python3 -c 'import json,sys; json.load(sys.stdin)'; then
+            echo "FAIL: runners-info is not valid JSON"
+            exit 1
+          fi
+          echo "PASS"

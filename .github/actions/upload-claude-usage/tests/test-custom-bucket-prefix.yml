@@ -1,0 +1,50 @@
+name: Test custom bucket and prefix
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/aws" <<'EOF'
+          #!/bin/sh
+          echo "$@" > /tmp/fake-aws-args.txt
+          cp "$3" /tmp/fake-aws-captured.json
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f /tmp/fake-aws-args.txt /tmp/fake-aws-captured.json
+      - name: Create metrics file
+        run: |
+          echo '[{"type":"result","duration_ms":1,"num_turns":1,"total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":2}}]' > "$RUNNER_TEMP/metrics.json"
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/metrics.json
+          s3-bucket: my-test-bucket
+          s3-prefix: my/prefix
+      - name: Assert custom destination
+        env:
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          REPO: ${{ github.repository }}
+        run: |
+          ARGS=$(cat /tmp/fake-aws-args.txt 2>/dev/null || true)
+          echo "args: $ARGS"
+          EXPECTED="s3 cp /tmp/claude_usage.json s3://my-test-bucket/my/prefix/${REPO}/${RUN_ID}_${RUN_ATTEMPT}.json"
+          if [ "$ARGS" != "$EXPECTED" ]; then
+            echo "FAIL: expected '$EXPECTED'"
+            exit 1
+          fi
+          MODEL=$(jq -r '.model' /tmp/fake-aws-captured.json)
+          CACHE=$(jq -r '.cache_read_input_tokens' /tmp/fake-aws-captured.json)
+          echo "model='$MODEL' cache=$CACHE"
+          if [ "$MODEL" != "" ] || [ "$CACHE" != "0" ]; then
+            echo "FAIL: missing fields should default to '' / 0"
+            exit 1
+          fi
+          echo "PASS"

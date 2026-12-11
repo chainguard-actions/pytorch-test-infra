@@ -1,0 +1,33 @@
+name: Test CONDA_RUN wrapper prefixes script execution
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare build env with CONDA_RUN wrapper
+        run: |
+          echo 'export CONDA_RUN="env WRAPPED_BY_CONDA_RUN=yes"' > "$RUNNER_TEMP/build_env.sh"
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/build_env.sh" >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/wrapped.txt"
+          cat > "$GITHUB_WORKSPACE/act-wrapped-script.sh" <<EOF
+          echo "\${WRAPPED_BY_CONDA_RUN:-no}" > "$RUNNER_TEMP/wrapped.txt"
+          EOF
+      - id: action
+        uses: .
+        with:
+          script: act-wrapped-script.sh
+      - name: Assert script ran via CONDA_RUN
+        run: |
+          if [ ! -f "$RUNNER_TEMP/wrapped.txt" ]; then
+            echo "FAIL: script did not run"
+            exit 1
+          fi
+          ACTUAL="$(cat "$RUNNER_TEMP/wrapped.txt")"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "yes" ]; then
+            echo "FAIL: expected script to be run via CONDA_RUN wrapper"
+            exit 1
+          fi
+          echo "PASS"

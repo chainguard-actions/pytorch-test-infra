@@ -1,0 +1,84 @@
+name: Test always-rebuild computes tag from directory hash
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws/docker CLIs (no ECR access under act)
+        run: |
+          mkdir -p /tmp/fakebin
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "fake-password"
+          EOF
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/bin/sh
+          if [ "$1" = "login" ]; then
+            cat >/dev/null
+            echo "Login Succeeded (fake)"
+            exit 0
+          fi
+          for d in /usr/bin /usr/local/bin; do
+            if [ -x "$d/docker" ]; then exec "$d/docker" "$@"; fi
+          done
+          echo "fake docker: unsupported command $*" >&2
+          exit 1
+          EOF
+          chmod +x /tmp/fakebin/aws /tmp/fakebin/docker
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - name: Prepare
+        id: prep
+        run: |
+          chmod +x tests/fixtures/docker/build.sh
+          rm -f /tmp/fake-build-args.txt
+          echo "hash=$(git rev-parse HEAD:tests/fixtures/docker)" >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        with:
+          docker-image-name: my-image
+          docker-build-dir: tests/fixtures/docker
+          docker-registry: example.registry
+          repo-name: test-repo
+          always-rebuild: "true"
+      - name: Assert docker-image
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+          HASH: ${{ steps.prep.outputs.hash }}
+        run: |
+          EXPECTED="example.registry/test-repo/my-image:${HASH}"
+          echo "actual: $ACTUAL"
+          echo "expected: $EXPECTED"
+          if [ -z "$HASH" ] || [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert build script was invoked with expected args
+        env:
+          HASH: ${{ steps.prep.outputs.hash }}
+        run: |
+          # NB: the build step strips the "<registry>/<repo>/" prefix using
+          # github.event.repository.name (not the repo-name input), which is
+          # empty under workflow_dispatch, so the image name arg may keep the
+          # prefix. Accept either form, but require it to end in "my-image".
+          cat /tmp/fake-build-args.txt || { echo "FAIL: build script not run"; exit 1; }
+          FIRST="$(sed -n 1p /tmp/fake-build-args.txt)"
+          SECOND="$(sed -n 2p /tmp/fake-build-args.txt)"
+          THIRD="$(sed -n 3p /tmp/fake-build-args.txt)"
+          LINES="$(wc -l < /tmp/fake-build-args.txt)"
+          echo "first=$FIRST second=$SECOND third=$THIRD lines=$LINES"
+          if [ "$FIRST" != "my-image" ] && [ "$FIRST" != "example.registry/test-repo/my-image" ]; then
+            echo "FAIL: unexpected image name arg '$FIRST'"
+            exit 1
+          fi
+          if [ "$SECOND" != "-t" ]; then
+            echo "FAIL: expected second arg '-t'"
+            exit 1
+          fi
+          if [ "$THIRD" != "example.registry/test-repo/my-image:${HASH}" ]; then
+            echo "FAIL: unexpected tag arg '$THIRD'"
+            exit 1
+          fi
+          echo "PASS"

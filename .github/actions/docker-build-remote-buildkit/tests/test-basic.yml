@@ -1,0 +1,67 @@
+name: Test basic build with all buildx inputs
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          rm -rf /tmp/fakedocker /tmp/fakebin
+          mkdir -p /tmp/fakedocker /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker/docker" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo success > /tmp/fakedocker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: |
+            ghcr.io/example/img:abc123 , ghcr.io/example/img:latest
+            ghcr.io/example/img:extra
+          context: my-context
+          file: my-context/Dockerfile.custom
+          target: final
+          build-args: |
+            FOO=bar
+            BAZ=qux
+          labels: |
+            org.opencontainers.image.source=https://example.com
+          cache-from: type=registry,ref=ghcr.io/example/img:cache
+          cache-to: type=inline
+          connect-delay: '0'
+      - name: Assert image output is first tag
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/example/img:abc123" ]; then
+            echo "FAIL: expected 'ghcr.io/example/img:abc123'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert buildx args
+        run: |
+          LOG=/tmp/fakedocker/calls.log
+          cat "$LOG"
+          echo "other calls:"; cat /tmp/fakedocker/other.log || true
+          fail() { echo "FAIL: $1"; exit 1; }
+          pair() { grep -A1 -Fx -- "$1" "$LOG" | grep -qFx -- "$2" || fail "missing $1 $2"; }
+          [ "$(cat /tmp/fakedocker/count)" = "1" ] || fail "expected exactly 1 build call"
+          pair --tag ghcr.io/example/img:abc123
+          pair --tag ghcr.io/example/img:latest
+          pair --tag ghcr.io/example/img:extra
+          [ "$(grep -cFx -- --tag "$LOG")" = "3" ] || fail "expected 3 --tag flags"
+          pair --file my-context/Dockerfile.custom
+          pair --target final
+          pair --build-arg FOO=bar
+          pair --build-arg BAZ=qux
+          pair --label org.opencontainers.image.source=https://example.com
+          pair --cache-from type=registry,ref=ghcr.io/example/img:cache
+          pair --cache-to type=inline
+          grep -A1 -Fx -- --platform "$LOG" | grep -qE '^linux/(amd64|arm64)$' || fail "missing --platform"
+          grep -qFx -- --push "$LOG" || fail "missing --push"
+          [ "$(tail -n1 "$LOG")" = "my-context" ] || fail "context is not last arg"
+          grep -q "buildx create --name remote-buildkit --driver remote --use tcp://buildkitd-" /tmp/fakedocker/other.log || fail "builder not registered"
+          echo "PASS"

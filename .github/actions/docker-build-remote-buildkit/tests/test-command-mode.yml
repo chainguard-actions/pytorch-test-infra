@@ -1,0 +1,37 @@
+name: Test command mode
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          rm -rf /tmp/fakedocker /tmp/fakebin
+          mkdir -p /tmp/fakedocker /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker/docker" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo success > /tmp/fakedocker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          command: echo "custom-ran" > /tmp/fakedocker/marker && docker buildx build --tag custom/img:1 --push ctx
+          tags: ghcr.io/example/ignored:1
+          connect-delay: '0'
+      - name: Assert command ran and image output empty
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+        run: |
+          LOG=/tmp/fakedocker/calls.log
+          cat "$LOG"
+          echo "image: '$IMAGE'"
+          fail() { echo "FAIL: $1"; exit 1; }
+          [ "$(cat /tmp/fakedocker/marker)" = "custom-ran" ] || fail "command did not run"
+          [ -z "$IMAGE" ] || fail "image output should be empty in command mode"
+          grep -qFx custom/img:1 "$LOG" || fail "command's tag missing"
+          if grep -qFx ghcr.io/example/ignored:1 "$LOG"; then fail "tags input should be ignored"; fi
+          if grep -qFx -- --platform "$LOG"; then fail "action should not add args in command mode"; fi
+          grep -q "buildx create --name remote-buildkit" /tmp/fakedocker/other.log || fail "builder not registered"
+          echo "PASS"

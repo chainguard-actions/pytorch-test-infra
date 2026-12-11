@@ -1,0 +1,75 @@
+name: Test basic venv creation (mocked brew/macOS)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake brew and fake Homebrew python
+        run: |
+          set -e
+          rm -f /tmp/fake-brew.log /tmp/fake-python.log /tmp/fake-venv-python.log
+          mkdir -p /tmp/fake-bin /tmp/fake-brew-prefix/bin
+          cat > /tmp/fake-bin/brew <<'BREWEOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/fake-brew.log
+          if [ "$1" = "--prefix" ]; then
+            echo /tmp/fake-brew-prefix
+          fi
+          exit 0
+          BREWEOF
+          chmod +x /tmp/fake-bin/brew
+          cat > /tmp/fake-brew-prefix/bin/python3.12 <<'PYEOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/fake-python.log
+          if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+            mkdir -p "$3/bin"
+            printf '#!/bin/sh\necho "$*" >> /tmp/fake-venv-python.log\nexit 0\n' > "$3/bin/python"
+            chmod +x "$3/bin/python"
+            exit 0
+          fi
+          exit 1
+          PYEOF
+          chmod +x /tmp/fake-brew-prefix/bin/python3.12
+          echo /tmp/fake-bin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        env:
+          NODE_OPTIONS: --require ${{ github.workspace }}/tests/fixtures/fake-darwin.js
+        with:
+          python-version: "3.12"
+      - name: Assert brew was invoked correctly
+        run: |
+          echo "--- brew log ---"; cat /tmp/fake-brew.log
+          grep -qx "update" /tmp/fake-brew.log || { echo "FAIL: brew update not run"; exit 1; }
+          grep -qx "install python@3.12" /tmp/fake-brew.log || { echo "FAIL: brew install python@3.12 not run"; exit 1; }
+          echo "PASS"
+      - name: Assert venv created and exported
+        run: |
+          echo "VENV_PATH: ${VENV_PATH:-<unset>}"
+          echo "PATH: $PATH"
+          echo "--- python log ---"; cat /tmp/fake-python.log
+          if [ -z "${VENV_PATH:-}" ]; then
+            echo "FAIL: VENV_PATH not exported"; exit 1
+          fi
+          case "$(basename "$VENV_PATH")" in
+            venv-3.12-[0-9]*) ;;
+            *) echo "FAIL: unexpected venv dir name"; exit 1 ;;
+          esac
+          if [ ! -x "$VENV_PATH/bin/python" ]; then
+            echo "FAIL: venv python not created"; exit 1
+          fi
+          grep -q -- "-m venv $VENV_PATH" /tmp/fake-python.log || { echo "FAIL: venv not created via Homebrew python"; exit 1; }
+          case ":$PATH:" in
+            *":$VENV_PATH/bin:"*) ;;
+            *) echo "FAIL: venv bin not on PATH"; exit 1 ;;
+          esac
+          echo "PASS"
+      - name: Assert no pip install without requirements file
+        run: |
+          if [ -s /tmp/fake-venv-python.log ]; then
+            cat /tmp/fake-venv-python.log
+            echo "FAIL: pip should not run when no requirements file given"; exit 1
+          fi
+          echo "PASS"

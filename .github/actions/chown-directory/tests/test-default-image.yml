@@ -1,0 +1,41 @@
+name: Test default ALPINE_IMAGE
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker that records its arguments
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin" "$RUNNER_TEMP/default-dir"
+          cat > "$RUNNER_TEMP/fakebin/docker" <<'EOF'
+          #!/bin/sh
+          : > "$RUNNER_TEMP/docker-args.log"
+          for a in "$@"; do printf '%s\n' "$a" >> "$RUNNER_TEMP/docker-args.log"; done
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ runner.temp }}/default-dir
+      - name: Assert default image used
+        run: |
+          LOG="$RUNNER_TEMP/docker-args.log"
+          if [ ! -f "$LOG" ]; then echo "FAIL: docker was not invoked"; exit 1; fi
+          cat "$LOG"
+          if ! grep -qxF "308535385114.dkr.ecr.us-east-1.amazonaws.com/tool/alpine" "$LOG"; then
+            echo "FAIL: default image not passed to docker"
+            exit 1
+          fi
+          if ! grep -qxF "$RUNNER_TEMP/default-dir:/v" "$LOG"; then
+            echo "FAIL: volume mount missing"
+            exit 1
+          fi
+          if ! grep -qxF "$(id -u):$(id -g)" "$LOG"; then
+            echo "FAIL: chown uid:gid missing"
+            exit 1
+          fi
+          echo "PASS"

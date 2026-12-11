@@ -1,0 +1,57 @@
+name: Test basic setup of TD scorer
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide tools/torchci (use fixture if the repo lacks it)
+        id: prep
+        run: |
+          if [ -f tools/torchci/requirements.txt ]; then
+            echo "Using real tools/torchci from the repository"
+            echo "fixture=false" >> "$GITHUB_OUTPUT"
+          else
+            mkdir -p tools
+            rm -rf tools/torchci
+            cp -r tests/fixtures/torchci tools/torchci
+            echo "Using fixture tools/torchci"
+            echo "fixture=true" >> "$GITHUB_OUTPUT"
+          fi
+      - id: action
+        uses: .
+      - name: Assert python is 3.11
+        run: |
+          VER="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $VER"
+          if [ "$VER" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert fixture requirements and editable package installed
+        if: steps.prep.outputs.fixture == 'true'
+        run: |
+          python -c 'import six; print("six", six.__version__)' || { echo "FAIL: requirement six not installed"; exit 1; }
+          OUT="$(python -c 'import torchci_fixture; print(torchci_fixture.MARKER)')"
+          echo "marker: $OUT"
+          if [ "$OUT" != "torchci-fixture-ok" ]; then
+            echo "FAIL: torchci package not importable"
+            exit 1
+          fi
+          LOC="$(python -c 'import torchci_fixture, os; print(os.path.realpath(torchci_fixture.__file__))')"
+          echo "module location: $LOC"
+          case "$LOC" in
+            */tools/torchci/torchci_fixture/__init__.py) echo "PASS: editable install points at tools/torchci" ;;
+            *) echo "FAIL: package is not an editable install from tools/torchci"; exit 1 ;;
+          esac
+      - name: Assert real torchci installed
+        if: steps.prep.outputs.fixture == 'false'
+        run: |
+          python -m pip list
+          if ! python -m pip list 2>/dev/null | grep -qi torchci; then
+            echo "FAIL: torchci package not installed"
+            exit 1
+          fi
+          echo "PASS"

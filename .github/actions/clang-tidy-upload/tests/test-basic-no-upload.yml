@@ -1,0 +1,53 @@
+name: Test basic sanity check without s3 upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock check_s3.py (records its arguments, succeeds)
+        run: |
+          mkdir -p tools/clang-tidy-checks
+          cat > tools/clang-tidy-checks/check_s3.py <<'EOF'
+          import sys
+          with open("/tmp/check_s3_calls.log", "a") as f:
+              f.write(" ".join(sys.argv[1:]) + "\n")
+          sys.exit(0)
+          EOF
+          rm -f /tmp/check_s3_calls.log
+          # No binaries present: upload-artifact uses if-no-files-found: warn
+          rm -f clang-tidy clang-format
+      - id: action
+        uses: .
+        with:
+          platform: linux64
+          version: "17.0.6"
+          upload-to-s3: "false"
+      - name: Assert check_s3.py was called with the expected arguments
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "--- calls ---"
+          cat /tmp/check_s3_calls.log
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          n=$(wc -l < /tmp/check_s3_calls.log)
+          if [ "$n" -ne 2 ]; then
+            echo "FAIL: expected 2 calls, got $n"
+            exit 1
+          fi
+          line1=$(sed -n 1p /tmp/check_s3_calls.log)
+          line2=$(sed -n 2p /tmp/check_s3_calls.log)
+          if [ "$line1" != "--s3-key linux64/17.0.6/clang-tidy --local-file clang-tidy" ]; then
+            echo "FAIL: unexpected first call: $line1"
+            exit 1
+          fi
+          if [ "$line2" != "--s3-key linux64/17.0.6/clang-format --local-file clang-format" ]; then
+            echo "FAIL: unexpected second call: $line2"
+            exit 1
+          fi
+          echo "PASS"

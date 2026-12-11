@@ -1,0 +1,46 @@
+name: Test default waits for ssh sessions to drain
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker and who on PATH
+        run: |
+          BIN="$RUNNER_TEMP/fakebin"
+          mkdir -p "$BIN"
+          LOG="$RUNNER_TEMP/docker.log"
+          WHOLOG="$RUNNER_TEMP/who.log"
+          : > "$LOG"
+          : > "$WHOLOG"
+          cat > "$BIN/docker" <<EOF
+          #!/bin/sh
+          echo "\$*" >> "$LOG"
+          exit 0
+          EOF
+          # First call reports an active session, subsequent calls report none
+          cat > "$BIN/who" <<EOF
+          #!/bin/sh
+          n=\$(wc -l < "$WHOLOG")
+          echo called >> "$WHOLOG"
+          if [ "\$n" -eq 0 ]; then
+            echo "user pts/0 2024-01-01 00:00"
+          fi
+          EOF
+          chmod +x "$BIN/docker" "$BIN/who"
+          echo "$BIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert wait loop ran and cleanup executed
+        run: |
+          echo "--- who log ---"; cat "$RUNNER_TEMP/who.log"
+          echo "--- docker log ---"; cat "$RUNNER_TEMP/docker.log"
+          COUNT=$(wc -l < "$RUNNER_TEMP/who.log")
+          echo "who called $COUNT times"
+          if [ "$COUNT" -ne 2 ]; then
+            echo "FAIL: expected who to be called exactly 2 times"
+            exit 1
+          fi
+          grep -qx "system prune -af" "$RUNNER_TEMP/docker.log" || { echo "FAIL: docker system prune -af not called"; exit 1; }
+          echo "PASS"

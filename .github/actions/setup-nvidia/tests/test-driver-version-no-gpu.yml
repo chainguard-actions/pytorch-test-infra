@@ -1,0 +1,31 @@
+name: Test explicit driver-version on runner without GPU (install skipped)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          driver-version: '570.133.20'
+      - name: Assert has-nvidia is false and action succeeded
+        env:
+          ACTUAL: ${{ steps.action.outputs.has-nvidia }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "actual: $ACTUAL outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          if [ "$ACTUAL" != "false" ]; then
+            echo "FAIL: expected 'false'"
+            exit 1
+          fi
+          if [ "${HAS_NVIDIA_GPU:-}" != "false" ]; then
+            echo "FAIL: expected HAS_NVIDIA_GPU=false"
+            exit 1
+          fi
+          echo "PASS"

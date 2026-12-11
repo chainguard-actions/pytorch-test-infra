@@ -1,0 +1,34 @@
+name: Test docker failure propagates
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker that fails
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin" "$RUNNER_TEMP/fail-dir"
+          cat > "$RUNNER_TEMP/fakebin/docker" <<'EOF'
+          #!/bin/sh
+          echo "fake docker: image pull failed" >&2
+          exit 125
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          directory: ${{ runner.temp }}/fail-dir
+          ALPINE_IMAGE: nonexistent/image:none
+      - name: Assert action failed
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: expected failure when docker fails"
+            exit 1
+          fi
+          echo "PASS"

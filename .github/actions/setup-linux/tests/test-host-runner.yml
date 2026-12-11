@@ -1,0 +1,129 @@
+name: Test setup-linux on a host (non-container) runner
+on:
+  workflow_dispatch:
+env:
+  CI: "true"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake curl/aws/docker/lspci/systemctl/sudo on PATH
+        run: |
+          set -eu
+          FAKE="$RUNNER_TEMP/fakebin"
+          LOG="$RUNNER_TEMP/fake-calls.log"
+          mkdir -p "$FAKE"
+          : > "$LOG"
+          rm -f /.inarc /.incontainer 2>/dev/null || sudo rm -f /.inarc /.incontainer || true
+
+          cat > "$FAKE/curl" <<EOF
+          #!/bin/sh
+          echo "curl \$*" >> "$LOG"
+          case "\$*" in
+            *api/token*) echo "fake-token" ;;
+            *meta-data/ami-id*) echo "ami-0123456789" ;;
+            *meta-data/instance-id*) echo "i-0123456789" ;;
+            *meta-data/instance-type*) echo "c5.large" ;;
+            *) echo "unexpected" ;;
+          esac
+          exit 0
+          EOF
+
+          cat > "$FAKE/aws" <<EOF
+          #!/bin/sh
+          echo "aws \$*" >> "$LOG"
+          case "\$1 \$2" in
+            "sts get-caller-identity")
+              printf '{\n    "UserId": "AIDAEXAMPLE",\n    "Account": "123456789012",\n    "Arn": "arn:aws:iam::123456789012:user/test"\n}\n'
+              ;;
+            "ecr get-login-password") echo "fake-ecr-password" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+
+          cat > "$FAKE/docker" <<EOF
+          #!/bin/sh
+          echo "docker \$*" >> "$LOG"
+          case "\$1" in
+            login) pw=\$(cat); echo "docker-login-password \$pw" >> "$LOG"; echo "Login Succeeded" ;;
+            ps) ;;
+            *) ;;
+          esac
+          exit 0
+          EOF
+
+          cat > "$FAKE/lspci" <<EOF
+          #!/bin/sh
+          echo "lspci \$*" >> "$LOG"
+          echo "00:00.0 Host bridge: Intel Corporation 440FX"
+          EOF
+
+          cat > "$FAKE/systemctl" <<EOF
+          #!/bin/sh
+          echo "systemctl \$*" >> "$LOG"
+          exit 0
+          EOF
+
+          cat > "$FAKE/sudo" <<EOF
+          #!/bin/sh
+          exec "\$@"
+          EOF
+
+          chmod +x "$FAKE"/*
+          echo "$FAKE" >> "$GITHUB_PATH"
+
+      - id: action
+        uses: .
+
+      - name: Assert environment directories exported and created
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          echo "RUNNER_DOCS_DIR=$RUNNER_DOCS_DIR"
+          for pair in "RUNNER_ARTIFACT_DIR:artifacts" "RUNNER_TEST_RESULTS_DIR:test-results" "RUNNER_DOCS_DIR:docs"; do
+            name="${pair%%:*}"; sub="${pair##*:}"
+            val="$(printenv "$name" || true)"
+            if [ "$val" != "$RUNNER_TEMP/$sub" ]; then
+              echo "FAIL: $name='$val', expected '$RUNNER_TEMP/$sub'"
+              exit 1
+            fi
+            if [ ! -d "$val" ]; then
+              echo "FAIL: directory $val does not exist"
+              exit 1
+            fi
+          done
+          echo "PASS"
+
+      - name: Assert github env preserved file
+        run: |
+          F="$RUNNER_TEMP/github_env_${GITHUB_RUN_ID}"
+          if [ ! -f "$F" ]; then
+            echo "FAIL: $F not found"
+            exit 1
+          fi
+          grep -q '^GITHUB' "$F" || { echo "FAIL: no GITHUB vars"; exit 1; }
+          grep -q '^CI' "$F" || { echo "FAIL: no CI vars"; exit 1; }
+          grep -q '^RUNNER' "$F" || { echo "FAIL: no RUNNER vars"; exit 1; }
+          echo "PASS"
+
+      - name: Assert ECR login, metadata lookup, and docker cleanup
+        run: |
+          LOG="$RUNNER_TEMP/fake-calls.log"
+          cat "$LOG"
+          grep -q 'meta-data/instance-id' "$LOG" || { echo "FAIL: EC2 metadata not queried"; exit 1; }
+          grep -q 'aws ecr get-login-password --region us-east-1' "$LOG" || { echo "FAIL: ecr password not requested"; exit 1; }
+          grep -q 'docker login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com' "$LOG" || { echo "FAIL: docker login to ECR not performed"; exit 1; }
+          grep -q 'docker-login-password fake-ecr-password' "$LOG" || { echo "FAIL: password not piped to docker login"; exit 1; }
+          grep -q 'docker system prune -af' "$LOG" || { echo "FAIL: docker prune not run on host runner"; exit 1; }
+          grep -q '^lspci' "$LOG" || { echo "FAIL: nvidia check not run on host runner"; exit 1; }
+          echo "PASS"
+
+      - name: Assert GPU_FLAG not set (no NVIDIA)
+        run: |
+          echo "GPU_FLAG='${GPU_FLAG:-}'"
+          if [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG should not be set"
+            exit 1
+          fi
+          echo "PASS"

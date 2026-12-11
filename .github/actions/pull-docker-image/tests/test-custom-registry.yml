@@ -1,0 +1,47 @@
+name: Test custom docker-registry
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mock aws and docker CLIs
+        run: |
+          MOCK_BIN="$RUNNER_TEMP/mockbin"
+          mkdir -p "$MOCK_BIN"
+          cat > "$MOCK_BIN/docker" <<'EOF'
+          #!/bin/bash
+          echo "$*" >> "$MOCK_LOG"
+          case "$1" in
+            login) cat > /dev/null; exit 0 ;;
+            manifest) echo '{"config":{"size":1048576},"layers":[{"size":1048576},{"size":2097152}]}'; exit 0 ;;
+            inspect) if [ "${MOCK_IMAGE_LOCAL:-false}" = "true" ]; then exit 0; else exit 1; fi ;;
+            pull) if [ "${MOCK_PULL_FAIL:-false}" = "true" ]; then exit 1; fi; exit 0 ;;
+          esac
+          exit 0
+          EOF
+          cat > "$MOCK_BIN/aws" <<'EOF'
+          #!/bin/bash
+          echo "$*" >> "$MOCK_AWS_LOG"
+          if [ "${MOCK_AWS_FAIL:-false}" = "true" ]; then exit 1; fi
+          echo "fake-ecr-password"
+          EOF
+          chmod +x "$MOCK_BIN/docker" "$MOCK_BIN/aws"
+          echo "$MOCK_BIN" >> "$GITHUB_PATH"
+          echo "MOCK_LOG=$RUNNER_TEMP/docker-calls.log" >> "$GITHUB_ENV"
+          echo "MOCK_AWS_LOG=$RUNNER_TEMP/aws-calls.log" >> "$GITHUB_ENV"
+          : > "$RUNNER_TEMP/docker-calls.log"
+          : > "$RUNNER_TEMP/aws-calls.log"
+      - id: action
+        uses: .
+        with:
+          docker-image: 123456789012.dkr.ecr.us-east-1.amazonaws.com/my/image:tag
+          docker-registry: 123456789012.dkr.ecr.us-east-1.amazonaws.com
+      - name: Assert login used custom registry
+        run: |
+          echo "--- docker calls ---"; cat "$MOCK_LOG"
+          grep -qx "login -u AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com" "$MOCK_LOG" || { echo "FAIL: login to custom registry missing"; exit 1; }
+          if grep -q "308535385114" "$MOCK_LOG"; then echo "FAIL: default registry should not be used"; exit 1; fi
+          grep -qx "pull 123456789012.dkr.ecr.us-east-1.amazonaws.com/my/image:tag" "$MOCK_LOG" || { echo "FAIL: pull missing"; exit 1; }
+          echo "PASS"

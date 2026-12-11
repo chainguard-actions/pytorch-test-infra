@@ -1,0 +1,68 @@
+name: Test basic usage (cpu)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install Windows tool shims (powershell, cygpath, EC2 metadata curl)
+        run: |
+          SHIM_DIR="${RUNNER_TEMP}/win-shims"
+          mkdir -p "$SHIM_DIR"
+          cat > "$SHIM_DIR/powershell" <<'EOF'
+          #!/bin/sh
+          # Fake powershell: record that it was invoked, and the script it was given
+          echo "fake-powershell invoked: $*" >> "${RUNNER_TEMP}/powershell-calls.log"
+          for a in "$@"; do
+            f=$(echo "$a" | sed "s/^'//; s/'$//")
+            if [ -f "$f" ]; then cat "$f" >> "${RUNNER_TEMP}/powershell-calls.log"; fi
+          done
+          exit 0
+          EOF
+          cat > "$SHIM_DIR/cygpath" <<'EOF'
+          #!/bin/sh
+          echo "$1"
+          EOF
+          cat > "$SHIM_DIR/curl" <<'EOF'
+          #!/bin/sh
+          case "$*" in
+            *169.254.169.254*api/token*) echo "fake-token-value"; exit 0 ;;
+            *169.254.169.254*meta-data/*)
+              for a in "$@"; do last="$a"; done
+              echo "fake-${last##*/}"; exit 0 ;;
+          esac
+          exec /usr/bin/curl "$@"
+          EOF
+          chmod +x "$SHIM_DIR/powershell" "$SHIM_DIR/cygpath" "$SHIM_DIR/curl"
+          echo "$SHIM_DIR" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: cpu
+      - name: Assert environment variables exported and directories created
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          if [ "$RUNNER_ARTIFACT_DIR" != "${RUNNER_TEMP}/artifacts" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR expected '${RUNNER_TEMP}/artifacts'"
+            exit 1
+          fi
+          if [ "$RUNNER_TEST_RESULTS_DIR" != "${RUNNER_TEMP}/test-results" ]; then
+            echo "FAIL: RUNNER_TEST_RESULTS_DIR expected '${RUNNER_TEMP}/test-results'"
+            exit 1
+          fi
+          [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL: artifact dir missing"; exit 1; }
+          [ -d "$RUNNER_TEST_RESULTS_DIR" ] || { echo "FAIL: test-results dir missing"; exit 1; }
+          echo "PASS"
+      - name: Assert git global config set
+        run: |
+          for k in core.longpaths core.symlinks; do
+            v="$(git config --global --get $k)"
+            echo "$k=$v"
+            [ "$v" = "true" ] || { echo "FAIL: $k expected true"; exit 1; }
+          done
+          v="$(git config --global --get core.fsmonitor)"
+          echo "core.fsmonitor=$v"
+          [ "$v" = "false" ] || { echo "FAIL: core.fsmonitor expected false"; exit 1; }
+          echo "PASS"

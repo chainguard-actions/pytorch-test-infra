@@ -1,0 +1,61 @@
+name: Test full image name with registry prefix is used as-is
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws/docker CLIs (no ECR access under act)
+        run: |
+          mkdir -p /tmp/fakebin
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "fake-password"
+          EOF
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/bin/sh
+          if [ "$1" = "login" ]; then
+            cat >/dev/null
+            echo "Login Succeeded (fake)"
+            exit 0
+          fi
+          for d in /usr/bin /usr/local/bin; do
+            if [ -x "$d/docker" ]; then exec "$d/docker" "$@"; fi
+          done
+          echo "fake docker: unsupported command $*" >&2
+          exit 1
+          EOF
+          chmod +x /tmp/fakebin/aws /tmp/fakebin/docker
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - name: Prepare
+        run: |
+          chmod +x tests/fixtures/docker/build.sh
+          rm -f /tmp/fake-build-args.txt
+      - id: action
+        uses: .
+        with:
+          docker-image-name: example.registry/test-repo/my-image:abc123
+          docker-build-dir: tests/fixtures/docker
+          docker-registry: example.registry
+          repo-name: test-repo
+          always-rebuild: "true"
+      - name: Assert docker-image unchanged
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "example.registry/test-repo/my-image:abc123" ]; then
+            echo "FAIL"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert build script invoked with expected tag
+        run: |
+          cat /tmp/fake-build-args.txt || { echo "FAIL: build script not run"; exit 1; }
+          LAST="$(tail -n1 /tmp/fake-build-args.txt)"
+          if [ "$LAST" != "example.registry/test-repo/my-image:abc123" ]; then
+            echo "FAIL: unexpected -t arg '$LAST'"
+            exit 1
+          fi
+          echo "PASS"

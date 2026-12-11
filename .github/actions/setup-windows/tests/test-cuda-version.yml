@@ -1,0 +1,63 @@
+name: Test with a CUDA version input
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install Windows tool shims (powershell, cygpath, EC2 metadata curl)
+        run: |
+          SHIM_DIR="${RUNNER_TEMP}/win-shims"
+          mkdir -p "$SHIM_DIR"
+          cat > "$SHIM_DIR/powershell" <<'EOF'
+          #!/bin/sh
+          echo "fake-powershell invoked: $*" >> "${RUNNER_TEMP}/powershell-calls.log"
+          for a in "$@"; do
+            f=$(echo "$a" | sed "s/^'//; s/'$//")
+            if [ -f "$f" ]; then cat "$f" >> "${RUNNER_TEMP}/powershell-calls.log"; fi
+          done
+          exit 0
+          EOF
+          cat > "$SHIM_DIR/cygpath" <<'EOF'
+          #!/bin/sh
+          echo "$1"
+          EOF
+          cat > "$SHIM_DIR/curl" <<'EOF'
+          #!/bin/sh
+          case "$*" in
+            *169.254.169.254*api/token*) echo "fake-token-value"; exit 0 ;;
+            *169.254.169.254*meta-data/*)
+              for a in "$@"; do last="$a"; done
+              echo "fake-${last##*/}"; exit 0 ;;
+          esac
+          exec /usr/bin/curl "$@"
+          EOF
+          chmod +x "$SHIM_DIR/powershell" "$SHIM_DIR/cygpath" "$SHIM_DIR/curl"
+          echo "$SHIM_DIR" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          cuda-version: "12.4"
+      - name: Assert powershell steps were invoked
+        run: |
+          LOG="${RUNNER_TEMP}/powershell-calls.log"
+          cat "$LOG" || true
+          if [ ! -f "$LOG" ]; then
+            echo "FAIL: powershell steps were never invoked"
+            exit 1
+          fi
+          n=$(grep -c "fake-powershell invoked" "$LOG")
+          echo "powershell invocations: $n"
+          if [ "$n" -lt 2 ]; then
+            echo "FAIL: expected at least 2 powershell invocations"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert environment variables exported
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          [ -n "$RUNNER_ARTIFACT_DIR" ] && [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL: artifact dir"; exit 1; }
+          [ -n "$RUNNER_TEST_RESULTS_DIR" ] && [ -d "$RUNNER_TEST_RESULTS_DIR" ] || { echo "FAIL: test-results dir"; exit 1; }
+          echo "PASS"

@@ -1,0 +1,72 @@
+name: Test nightly commit cut from a non-default branch
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Set up a local fake remote and redirect github.com to it
+        run: |
+          set -e
+          REMOTE_ROOT=/tmp/fake-remote2
+          rm -rf "$REMOTE_ROOT" /tmp/seed2
+          mkdir -p "$REMOTE_ROOT/other-owner"
+          git init --bare "$REMOTE_ROOT/other-owner/proj"
+          ln -s proj "$REMOTE_ROOT/other-owner/proj.git"
+
+          git init /tmp/seed2
+          cd /tmp/seed2
+          git config user.email "seed@example.com"
+          git config user.name "Seed"
+          git checkout -b nightly
+          echo "n" > n.txt
+          git add n.txt
+          git commit -m "nightly base"
+          git push "$REMOTE_ROOT/other-owner/proj" nightly:refs/heads/nightly
+          git checkout -b release/2.0
+          echo "release" > release.txt
+          git add release.txt
+          git commit -m "release commit"
+          git push "$REMOTE_ROOT/other-owner/proj" release/2.0:refs/heads/release/2.0
+          git push "$REMOTE_ROOT/other-owner/proj" release/2.0:refs/heads/main
+
+          git config --global url."file://$REMOTE_ROOT/".insteadOf "https://github.com/"
+
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+          repository: other-owner/proj
+          ref: release/2.0
+          path: sub/dir/checkout
+
+      - name: Assert nightly built from release branch
+        run: |
+          set -e
+          git config --global --unset-all url."file:///tmp/fake-remote2/".insteadOf || true
+          REMOTE=/tmp/fake-remote2/other-owner/proj
+          REL=$(git --git-dir="$REMOTE" rev-parse refs/heads/release/2.0)
+          NIGHTLY=$(git --git-dir="$REMOTE" rev-parse refs/heads/nightly)
+          OLD=$(git -C /tmp/seed2 rev-parse nightly)
+          echo "release: $REL nightly: $NIGHTLY old: $OLD"
+          if [ "$(git --git-dir="$REMOTE" rev-parse "$NIGHTLY^1")" != "$OLD" ]; then
+            echo "FAIL: nightly parent is not previous nightly"
+            exit 1
+          fi
+          if [ "$(git --git-dir="$REMOTE" rev-parse "$NIGHTLY^{tree}")" != "$(git --git-dir="$REMOTE" rev-parse "$REL^{tree}")" ]; then
+            echo "FAIL: nightly tree does not match release branch tree"
+            exit 1
+          fi
+          MSG=$(git --git-dir="$REMOTE" log -1 --format=%s "$NIGHTLY")
+          echo "message: $MSG"
+          if ! echo "$MSG" | grep -q "nightly release ($REL)"; then
+            echo "FAIL: message does not reference release head"
+            exit 1
+          fi
+          if [ ! -f "$GITHUB_WORKSPACE/sub/dir/checkout/release.txt" ]; then
+            echo "FAIL: release.txt missing in checkout path"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,95 @@
+name: Test setup-linux inside a container runner (/.incontainer)
+on:
+  workflow_dispatch:
+env:
+  CI: "true"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Mark as container runner and install fakes on PATH
+        run: |
+          set -eu
+          if [ "$(id -u)" = 0 ]; then touch /.incontainer; else sudo touch /.incontainer; fi
+          FAKE="$RUNNER_TEMP/fakebin"
+          LOG="$RUNNER_TEMP/fake-calls.log"
+          mkdir -p "$FAKE"
+          : > "$LOG"
+
+          cat > "$FAKE/curl" <<EOF
+          #!/bin/sh
+          echo "curl \$*" >> "$LOG"
+          echo "fake-value"
+          exit 0
+          EOF
+
+          cat > "$FAKE/aws" <<EOF
+          #!/bin/sh
+          echo "aws \$*" >> "$LOG"
+          case "\$1 \$2" in
+            "sts get-caller-identity")
+              printf '{\n    "UserId": "AIDAEXAMPLE",\n    "Account": "210987654321",\n    "Arn": "arn:aws:iam::210987654321:user/test"\n}\n'
+              ;;
+            "ecr get-login-password") echo "fake-ecr-password" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+
+          cat > "$FAKE/docker" <<EOF
+          #!/bin/sh
+          echo "docker \$*" >> "$LOG"
+          if [ "\$1" = login ]; then cat >/dev/null; echo "Login Succeeded"; fi
+          exit 0
+          EOF
+
+          cat > "$FAKE/lspci" <<EOF
+          #!/bin/sh
+          echo "lspci \$*" >> "$LOG"
+          EOF
+
+          cat > "$FAKE/systemctl" <<EOF
+          #!/bin/sh
+          echo "systemctl \$*" >> "$LOG"
+          exit 0
+          EOF
+
+          cat > "$FAKE/sudo" <<EOF
+          #!/bin/sh
+          exec "\$@"
+          EOF
+
+          chmod +x "$FAKE"/*
+          echo "$FAKE" >> "$GITHUB_PATH"
+
+      - id: action
+        uses: .
+
+      - name: Assert container-mode behavior
+        run: |
+          LOG="$RUNNER_TEMP/fake-calls.log"
+          cat "$LOG"
+          grep -q 'docker login --username AWS --password-stdin 210987654321.dkr.ecr.us-east-1.amazonaws.com' "$LOG" || { echo "FAIL: docker login to ECR not performed"; exit 1; }
+          if grep -q 'docker system prune' "$LOG"; then
+            echo "FAIL: docker prune should be skipped in container runner"
+            exit 1
+          fi
+          if grep -q '^lspci' "$LOG"; then
+            echo "FAIL: lspci nvidia check should be skipped in container runner"
+            exit 1
+          fi
+          if ls /dev/nvidia[0-9] >/dev/null 2>&1; then
+            echo "NVIDIA device present; skipping GPU_FLAG absence check"
+          elif [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG set without NVIDIA device: $GPU_FLAG"
+            exit 1
+          fi
+          if [ ! -d "$RUNNER_ARTIFACT_DIR" ] || [ ! -d "$RUNNER_TEST_RESULTS_DIR" ] || [ ! -d "$RUNNER_DOCS_DIR" ]; then
+            echo "FAIL: runner dirs not created"
+            exit 1
+          fi
+          echo "PASS"
+
+      - name: Cleanup marker
+        if: always()
+        run: rm -f /.incontainer 2>/dev/null || sudo rm -f /.incontainer || true

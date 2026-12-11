@@ -1,0 +1,46 @@
+name: Test directory path containing spaces
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker that records its arguments
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin" "$RUNNER_TEMP/dir with spaces"
+          cat > "$RUNNER_TEMP/fakebin/docker" <<'EOF'
+          #!/bin/sh
+          : > "$RUNNER_TEMP/docker-args.log"
+          for a in "$@"; do printf '%s\n' "$a" >> "$RUNNER_TEMP/docker-args.log"; done
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/docker"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ runner.temp }}/dir with spaces
+          ALPINE_IMAGE: alpine:latest
+      - name: Assert path passed as single argument
+        run: |
+          LOG="$RUNNER_TEMP/docker-args.log"
+          if [ ! -f "$LOG" ]; then echo "FAIL: docker was not invoked"; exit 1; fi
+          cat "$LOG"
+          if ! grep -qxF "$RUNNER_TEMP/dir with spaces:/v" "$LOG"; then
+            echo "FAIL: directory with spaces was not passed as a single quoted argument"
+            exit 1
+          fi
+          # Expected args: run --rm -v <dir>:/v -w /v <image> chown -R <uid:gid> .
+          COUNT="$(wc -l < "$LOG")"
+          echo "arg count: $COUNT"
+          if [ "$COUNT" -ne 11 ]; then
+            echo "FAIL: expected exactly 11 docker args"
+            exit 1
+          fi
+          FOURTH="$(sed -n '4p' "$LOG")"
+          if [ "$FOURTH" != "$RUNNER_TEMP/dir with spaces:/v" ]; then
+            echo "FAIL: 4th arg was '$FOURTH'"
+            exit 1
+          fi
+          echo "PASS"

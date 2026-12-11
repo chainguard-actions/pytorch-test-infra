@@ -1,0 +1,55 @@
+name: Test ci-docker-hash matching computed hash
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws/docker CLIs (no ECR access under act)
+        run: |
+          mkdir -p /tmp/fakebin
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/sh
+          echo "fake-password"
+          EOF
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/bin/sh
+          if [ "$1" = "login" ]; then
+            cat >/dev/null
+            echo "Login Succeeded (fake)"
+            exit 0
+          fi
+          for d in /usr/bin /usr/local/bin; do
+            if [ -x "$d/docker" ]; then exec "$d/docker" "$@"; fi
+          done
+          echo "fake docker: unsupported command $*" >&2
+          exit 1
+          EOF
+          chmod +x /tmp/fakebin/aws /tmp/fakebin/docker
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - name: Prepare
+        id: prep
+        run: |
+          chmod +x tests/fixtures/docker/build.sh
+          echo "hash=$(git rev-parse HEAD:tests/fixtures/docker)" >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        with:
+          docker-image-name: my-image
+          docker-build-dir: tests/fixtures/docker
+          docker-registry: example.registry
+          repo-name: test-repo
+          always-rebuild: "true"
+          ci-docker-hash: ${{ steps.prep.outputs.hash }}
+      - name: Assert docker-image
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+          HASH: ${{ steps.prep.outputs.hash }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ -z "$HASH" ] || [ "$ACTUAL" != "example.registry/test-repo/my-image:${HASH}" ]; then
+            echo "FAIL"
+            exit 1
+          fi
+          echo "PASS"

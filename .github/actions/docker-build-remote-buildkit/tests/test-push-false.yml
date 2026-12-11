@@ -1,0 +1,36 @@
+name: Test push=false with default inputs
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          rm -rf /tmp/fakedocker /tmp/fakebin
+          mkdir -p /tmp/fakedocker /tmp/fakebin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker/docker" /tmp/fakebin/docker
+          chmod +x /tmp/fakebin/docker
+          echo success > /tmp/fakedocker/mode
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/example/img:nopush
+          push: 'false'
+      - name: Assert output and args
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          LOG=/tmp/fakedocker/calls.log
+          cat "$LOG"
+          echo "actual: $ACTUAL"
+          fail() { echo "FAIL: $1"; exit 1; }
+          [ "$ACTUAL" = "ghcr.io/example/img:nopush" ] || fail "wrong image output"
+          if grep -qFx -- --push "$LOG"; then fail "--push should not be passed"; fi
+          for f in --file --target --build-arg --label --cache-from --cache-to; do
+            if grep -qFx -- "$f" "$LOG"; then fail "$f should not be passed with empty input"; fi
+          done
+          [ "$(tail -n1 "$LOG")" = "." ] || fail "default context should be '.'"
+          echo "PASS"

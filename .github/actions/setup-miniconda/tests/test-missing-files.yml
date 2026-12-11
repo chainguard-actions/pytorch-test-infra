@@ -1,0 +1,29 @@
+name: Test nonexistent environment and pip files are skipped
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          default-packages: "wheel"
+          environment-file: tests/fixtures/does-not-exist.txt
+          pip-requirements-file: tests/fixtures/also-missing.txt
+      - name: Assert action succeeded and env is usable
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL"; exit 1; fi
+          if [ -z "$CONDA_RUN" ] || [ ! -d "$CONDA_PREFIX" ]; then echo "FAIL: env not set up"; exit 1; fi
+          VER=$($CONDA_RUN python --version 2>&1)
+          echo "python: $VER"
+          case "$VER" in
+            "Python 3.9"*) ;;
+            *) echo "FAIL: expected Python 3.9"; exit 1 ;;
+          esac
+          $CONDA_RUN python -c "import wheel" || { echo "FAIL: wheel missing"; exit 1; }
+          echo "PASS"
