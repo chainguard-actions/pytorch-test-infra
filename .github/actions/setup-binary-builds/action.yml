@@ -113,7 +113,7 @@ runs:
           echo "ARTIFACT_NAME=${ARTIFACT_NAME_SAFE}" >> "${GITHUB_ENV}"
       - name: Setup miniconda (for pytorch_pkg_helpers)
         if: ${{ inputs.setup-miniconda == 'true' }}
-        uses: chainguard-actions/conda-incubator-setup-miniconda@b5f012d1f15cb72b8cf888ece1640fff51d4678c # v3.1.1
+        uses: chainguard-actions/conda-incubator-setup-miniconda@020f6b898f7e61305b492107da9a874d48a28e8f # v3.1.1
         with:
           miniconda-version: "latest"
           python-version: "3.11"
