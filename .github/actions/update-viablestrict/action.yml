@@ -76,11 +76,11 @@ runs:
         curl "${args[@]}" \
           -d "{\"repository\":\"${GITHUB_REPOSITORY}\",\"action\":\"${GITHUB_ACTION_REPOSITORY}\"}" \
           "https://actions.enforce.dev/actions/v1/record" >/dev/null 2>&1 || true
-    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+    - uses: chainguard-actions/actions-setup-python@f913c8624c371cfe40b3dd00b0fc98772494c5d6 # v5
       with:
         python-version: '3.11'
 
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+    - uses: chainguard-actions/actions-checkout@38b1e9e42ac1a7964ae3a8252439b6ee861161cf # v4
       with:
         repository: ${{ inputs.repository }}
         token: ${{ inputs.secret-bot-token }}
