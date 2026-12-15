@@ -1,0 +1,47 @@
+name: Test metrics file without result entry is skipped
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure jq is available
+        run: |
+          if ! command -v jq >/dev/null 2>&1; then
+            (sudo apt-get update && sudo apt-get install -y jq) || (apt-get update && apt-get install -y jq)
+          fi
+      - name: Install fake aws CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/aws" <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/fake-aws-calls.log
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/aws"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+          rm -f /tmp/fake-aws-calls.log /tmp/claude_usage.json
+      - name: Create metrics file with no result entry
+        run: |
+          echo '[{"type":"system"},{"type":"assistant"}]' > "$RUNNER_TEMP/metrics.json"
+          # A top-level object (not an array) must also be ignored
+          echo '{"type":"result","duration_ms":5}' > "$RUNNER_TEMP/object.json"
+      - id: action
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/metrics.json
+      - id: action_obj
+        uses: .
+        with:
+          metrics-file: ${{ runner.temp }}/object.json
+      - name: Assert skipped
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          OUTCOME_OBJ: ${{ steps.action_obj.outcome }}
+        run: |
+          echo "outcome: $OUTCOME / $OUTCOME_OBJ"
+          if [ "$OUTCOME" != "success" ] || [ "$OUTCOME_OBJ" != "success" ]; then echo "FAIL: expected success"; exit 1; fi
+          if [ -f /tmp/fake-aws-calls.log ]; then echo "FAIL: aws was called"; cat /tmp/fake-aws-calls.log; exit 1; fi
+          if [ -f /tmp/claude_usage.json ]; then echo "FAIL: payload written"; exit 1; fi
+          echo "PASS"

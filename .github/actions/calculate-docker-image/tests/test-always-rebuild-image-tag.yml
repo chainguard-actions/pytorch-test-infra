@@ -1,0 +1,80 @@
+name: Test always-rebuild with tag in image name
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws and docker CLIs
+        run: |
+          mkdir -p /tmp/fakebin
+          cat > /tmp/fakebin/aws <<'EOF'
+          #!/bin/bash
+          if [ "$1" = "ecr" ] && [ "$2" = "get-login-password" ]; then
+            echo "fake-password"
+            exit 0
+          fi
+          echo "fake aws: unsupported command $*" >&2
+          exit 1
+          EOF
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/bin/bash
+          echo "fake docker $*" >&2
+          case "$1" in
+            login) cat >/dev/null; echo "Login Succeeded"; exit 0 ;;
+            manifest) exit 1 ;;
+            *) exit 0 ;;
+          esac
+          EOF
+          chmod +x /tmp/fakebin/aws /tmp/fakebin/docker
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - name: Prepare fake build script
+        run: |
+          chmod +x tests/fixtures/docker/build.sh
+          rm -f /tmp/fake-build-args.txt
+      - id: action
+        uses: .
+        with:
+          docker-image-name: my-image:custom
+          docker-build-dir: tests/fixtures/docker
+          docker-registry: registry.example.com
+          repo-name: myrepo
+          always-rebuild: "true"
+          docker-build-timeout-minutes: 5
+      - name: Assert docker-image computed from tree hash
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          HASH=$(git rev-parse HEAD:tests/fixtures/docker)
+          EXPECTED="registry.example.com/myrepo/my-image:custom-${HASH}"
+          echo "actual:   $ACTUAL"
+          echo "expected: $EXPECTED"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL: docker-image mismatch"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert build script was invoked with -t image
+        env:
+          IMAGE: ${{ steps.action.outputs.docker-image }}
+        run: |
+          if [ ! -f /tmp/fake-build-args.txt ]; then
+            echo "FAIL: build script did not run"
+            exit 1
+          fi
+          cat /tmp/fake-build-args.txt
+          if ! grep -qx -- "-t" /tmp/fake-build-args.txt; then
+            echo "FAIL: -t flag missing"
+            exit 1
+          fi
+          if ! grep -qxF -- "$IMAGE" /tmp/fake-build-args.txt; then
+            echo "FAIL: image tag argument missing"
+            exit 1
+          fi
+          FIRST=$(head -n1 /tmp/fake-build-args.txt)
+          case "$FIRST" in
+            *my-image:custom) echo "first arg ok: $FIRST" ;;
+            *) echo "FAIL: unexpected first arg '$FIRST'"; exit 1 ;;
+          esac
+          echo "PASS"

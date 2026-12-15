@@ -1,0 +1,126 @@
+name: Test basic usage (non-container runner, mocked aws/docker)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure not flagged as container runner
+        run: |
+          rm -f /.inarc /.incontainer 2>/dev/null || sudo rm -f /.inarc /.incontainer || true
+      - name: Install fake binaries on PATH
+        run: |
+          FAKE="$RUNNER_TEMP/fakebin"
+          mkdir -p "$FAKE"
+          LOG="$RUNNER_TEMP/docker-calls.log"
+          : > "$LOG"
+
+          cat > "$FAKE/curl" <<'EOF'
+          #!/bin/bash
+          case "$*" in
+            *169.254.169.254*) exit 22 ;;
+          esac
+          exec /usr/bin/curl "$@"
+          EOF
+
+          cat > "$FAKE/aws" <<'EOF'
+          #!/bin/bash
+          case "$1 $2" in
+            "sts get-caller-identity")
+              printf '{\n    "UserId": "AIDATEST",\n    "Account": "123456789012",\n    "Arn": "arn:aws:iam::123456789012:user/test"\n}\n'
+              ;;
+            "ecr get-login-password")
+              echo "fake-ecr-password"
+              ;;
+            *) echo "unexpected aws call: $*" >&2; exit 1 ;;
+          esac
+          EOF
+
+          cat > "$FAKE/docker" <<EOF
+          #!/bin/bash
+          echo "docker \$*" >> "$LOG"
+          case "\$1" in
+            login) cat > "$RUNNER_TEMP/docker-login-stdin" ; exit 0 ;;
+            ps) exit 0 ;;
+            stop) exit 1 ;;
+            *) exit 0 ;;
+          esac
+          EOF
+
+          cat > "$FAKE/sudo" <<'EOF'
+          #!/bin/bash
+          exec "$@"
+          EOF
+
+          cat > "$FAKE/lspci" <<'EOF'
+          #!/bin/bash
+          echo "00:00.0 Host bridge: Intel Corporation 440FX"
+          EOF
+
+          cat > "$FAKE/systemctl" <<'EOF'
+          #!/bin/bash
+          exit 0
+          EOF
+
+          chmod +x "$FAKE"/*
+          echo "$FAKE" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert docker login to ECR used mocked account
+        run: |
+          LOG="$RUNNER_TEMP/docker-calls.log"
+          cat "$LOG"
+          if ! grep -q "docker login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com" "$LOG"; then
+            echo "FAIL: expected docker login to ECR registry"
+            exit 1
+          fi
+          if [ "$(cat "$RUNNER_TEMP/docker-login-stdin")" != "fake-ecr-password" ]; then
+            echo "FAIL: password not piped to docker login"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert docker cleanup ran (non-container runner)
+        run: |
+          LOG="$RUNNER_TEMP/docker-calls.log"
+          if ! grep -q "docker system prune -af" "$LOG"; then
+            echo "FAIL: expected docker system prune -af"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert environment directories set up
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          echo "RUNNER_TEST_RESULTS_DIR=$RUNNER_TEST_RESULTS_DIR"
+          echo "RUNNER_DOCS_DIR=$RUNNER_DOCS_DIR"
+          for pair in "RUNNER_ARTIFACT_DIR:artifacts" "RUNNER_TEST_RESULTS_DIR:test-results" "RUNNER_DOCS_DIR:docs"; do
+            var="${pair%%:*}"; sub="${pair##*:}"
+            val="${!var}"
+            if [ "$val" != "${RUNNER_TEMP}/${sub}" ]; then
+              echo "FAIL: $var='$val' expected '${RUNNER_TEMP}/${sub}'"
+              exit 1
+            fi
+            if [ ! -d "$val" ]; then
+              echo "FAIL: directory $val does not exist"
+              exit 1
+            fi
+          done
+          echo "PASS"
+      - name: Assert github env file preserved
+        run: |
+          F="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          if [ ! -s "$F" ]; then
+            echo "FAIL: $F missing or empty"
+            exit 1
+          fi
+          grep -q '^GITHUB' "$F" || { echo "FAIL: no GITHUB vars"; exit 1; }
+          grep -q '^RUNNER' "$F" || { echo "FAIL: no RUNNER vars"; exit 1; }
+          echo "PASS"
+      - name: Assert GPU_FLAG not set (no NVIDIA)
+        run: |
+          echo "GPU_FLAG='${GPU_FLAG:-}'"
+          if [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG unexpectedly set"
+            exit 1
+          fi
+          echo "PASS"

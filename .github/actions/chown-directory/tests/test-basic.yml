@@ -1,0 +1,35 @@
+name: Test basic chown of a directory
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare directory with nested files
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/chown-target/nested/deeper"
+          echo "hello" > "$GITHUB_WORKSPACE/chown-target/file.txt"
+          echo "world" > "$GITHUB_WORKSPACE/chown-target/nested/deeper/inner.txt"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ github.workspace }}/chown-target
+          ALPINE_IMAGE: alpine:3.20
+      - name: Assert files are owned by the current user
+        run: |
+          UID_NOW="$(id -u)"
+          GID_NOW="$(id -g)"
+          echo "current uid:gid = $UID_NOW:$GID_NOW"
+          ls -lan "$GITHUB_WORKSPACE/chown-target" "$GITHUB_WORKSPACE/chown-target/nested/deeper"
+          BAD="$(find "$GITHUB_WORKSPACE/chown-target" \( ! -uid "$UID_NOW" -o ! -gid "$GID_NOW" \) -print)"
+          if [ -n "$BAD" ]; then
+            echo "FAIL: files not owned by $UID_NOW:$GID_NOW:"
+            echo "$BAD"
+            exit 1
+          fi
+          if [ "$(cat "$GITHUB_WORKSPACE/chown-target/nested/deeper/inner.txt")" != "world" ]; then
+            echo "FAIL: file contents changed"
+            exit 1
+          fi
+          echo "PASS"

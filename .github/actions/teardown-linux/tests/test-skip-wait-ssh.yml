@@ -1,0 +1,58 @@
+name: Test skip-wait-ssh set
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker and who
+        run: |
+          BIN="$RUNNER_TEMP/fakebin"
+          LOG="$RUNNER_TEMP/calls.log"
+          mkdir -p "$BIN"
+          : > "$LOG"
+          cat > "$BIN/docker" <<EOF
+          #!/bin/sh
+          echo "docker \$*" >> "$LOG"
+          case "\$1" in
+            ps) echo "cid111"; echo "cid222" ;;
+          esac
+          exit 0
+          EOF
+          cat > "$BIN/who" <<EOF
+          #!/bin/sh
+          echo "who called" >> "$LOG"
+          echo "someone pts/0"
+          EOF
+          chmod +x "$BIN/docker" "$BIN/who"
+          echo "$BIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          skip-wait-ssh: "true"
+      - name: Assert ssh wait skipped and docker cleanup ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          LOG="$RUNNER_TEMP/calls.log"
+          echo "outcome: $OUTCOME"
+          echo "--- calls ---"; cat "$LOG"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"; exit 1
+          fi
+          if grep -q "who called" "$LOG"; then
+            echo "FAIL: ssh wait step should have been skipped"; exit 1
+          fi
+          if ! grep -q "^docker ps" "$LOG"; then
+            echo "FAIL: docker ps not called"; exit 1
+          fi
+          if ! grep "^docker stop" "$LOG" | grep -q "cid111" || \
+             ! grep "^docker stop" "$LOG" | grep -q "cid222"; then
+            echo "FAIL: docker stop not called with both container ids"; exit 1
+          fi
+          if ! grep -q "^docker system prune" "$LOG"; then
+            echo "FAIL: docker system prune not called"; exit 1
+          fi
+          echo "PASS"

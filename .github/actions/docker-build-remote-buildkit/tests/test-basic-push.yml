@@ -1,0 +1,69 @@
+name: Test basic build and push
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker on PATH
+        run: |
+          mkdir -p /tmp/fakebin
+          rm -f /tmp/fake-build-args.txt /tmp/fake-build-count /tmp/fake-create-called
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/usr/bin/env bash
+          if [ "$1" = "buildx" ] && [ "$2" = "create" ]; then
+            echo "$@" > /tmp/fake-create-called
+            exit 0
+          fi
+          if [ "$1" = "buildx" ] && [ "$2" = "use" ]; then
+            exit 0
+          fi
+          if [ "$1" = "buildx" ] && [ "$2" = "build" ]; then
+            shift 2
+            printf '%s\n' "$@" > /tmp/fake-build-args.txt
+            n=$(cat /tmp/fake-build-count 2>/dev/null || echo 0)
+            echo $((n+1)) > /tmp/fake-build-count
+            echo "#1 [internal] load build definition from Dockerfile"
+            echo "fake build ok"
+            exit 0
+          fi
+          echo "fake docker: unexpected args: $*" >&2
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/docker
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/example/my-image:abc123
+          connect-delay: '0'
+      - name: Assert image output
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/example/my-image:abc123" ]; then
+            echo "FAIL: unexpected image output"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert buildx invocation
+        run: |
+          echo "create call:"; cat /tmp/fake-create-called || { echo "FAIL: buildx create not called"; exit 1; }
+          grep -q -- "--driver remote" /tmp/fake-create-called || { echo "FAIL: remote driver not used"; exit 1; }
+          grep -q "tcp://buildkitd-" /tmp/fake-create-called || { echo "FAIL: buildkit addr missing"; exit 1; }
+          echo "build args:"; cat /tmp/fake-build-args.txt
+          count=$(cat /tmp/fake-build-count)
+          [ "$count" = "1" ] || { echo "FAIL: expected 1 build, got $count"; exit 1; }
+          grep -Fxq -- "--tag" /tmp/fake-build-args.txt || { echo "FAIL: --tag missing"; exit 1; }
+          grep -Fxq -- "ghcr.io/example/my-image:abc123" /tmp/fake-build-args.txt || { echo "FAIL: tag value missing"; exit 1; }
+          grep -Fxq -- "--push" /tmp/fake-build-args.txt || { echo "FAIL: --push missing"; exit 1; }
+          grep -Fxq -- "--platform" /tmp/fake-build-args.txt || { echo "FAIL: --platform missing"; exit 1; }
+          grep -Eq '^linux/(amd64|arm64)$' /tmp/fake-build-args.txt || { echo "FAIL: platform value missing"; exit 1; }
+          last=$(tail -n1 /tmp/fake-build-args.txt)
+          [ "$last" = "." ] || { echo "FAIL: expected context '.' last, got '$last'"; exit 1; }
+          if grep -Fxq -- "--file" /tmp/fake-build-args.txt || grep -Fxq -- "--target" /tmp/fake-build-args.txt; then
+            echo "FAIL: unexpected --file/--target"; exit 1
+          fi
+          echo "PASS"

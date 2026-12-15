@@ -1,0 +1,46 @@
+name: Test invalid triage verdict is dropped, callback still sent
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:8765/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: oidc-request-token
+      NO_PROXY: 127.0.0.1,localhost
+      no_proxy: 127.0.0.1,localhost
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC + relay stand-in
+        run: |
+          mkdir -p /tmp/crcr
+          nohup python3 -u "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 8765 /tmp/crcr > /tmp/crcr/server.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8765/health >/dev/null; then echo "server up"; exit 0; fi
+            sleep 0.5
+          done
+          cat /tmp/crcr/server.log
+          echo "FAIL: mock server did not start"
+          exit 1
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: cancelled
+          event-type: periodic
+          delivery-id: 0123456789abcdef0123456789abcdef01234567
+          triage-verdict: '["not", "an", "object"]'
+          callback-url: http://127.0.0.1:8765/callback
+      - name: Assert callback sent without triage_verdict
+        run: |
+          cat /tmp/crcr/request-1.json; echo
+          python3 - <<'EOF'
+          import json
+          p = json.load(open("/tmp/crcr/request-1.json"))
+          w = p["workflow"]
+          print("event_type:", p["event_type"], "conclusion:", w["conclusion"])
+          assert p["event_type"] == "periodic"
+          assert w["conclusion"] == "cancelled"
+          assert "triage_verdict" not in w, "invalid verdict should have been dropped"
+          EOF
+          echo "PASS"

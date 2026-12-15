@@ -1,0 +1,24 @@
+name: Test login failure is retried and tolerated
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install mocks
+        env:
+          MOCK_LOGIN_FAIL: "true"
+        run: bash tests/fixtures/setup-mocks.sh
+      - id: action
+        uses: .
+        with:
+          docker-image: example.com/repo/image:login-fail
+      - name: Assert login retried 3 times and pull still happened
+        run: |
+          cat /tmp/mock-calls.log
+          COUNT=$(grep -c "^aws ecr get-login-password" /tmp/mock-calls.log || true)
+          echo "aws login attempts: $COUNT"
+          if [ "$COUNT" != "3" ]; then echo "FAIL: expected 3 login attempts"; exit 1; fi
+          grep -q "^docker pull example.com/repo/image:login-fail$" /tmp/mock-calls.log || { echo "FAIL: pull not called after login failure"; exit 1; }
+          echo "PASS"

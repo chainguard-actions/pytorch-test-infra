@@ -1,0 +1,33 @@
+name: Test basic script execution
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare env file and script
+        run: |
+          printf 'export CONDA_RUN=""\n' > "$RUNNER_TEMP/build_env.sh"
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/build_env.sh" >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/basic-marker.txt"
+          cat > act-test-basic.sh <<'EOF'
+          echo "script-ran" > "$RUNNER_TEMP/basic-marker.txt"
+          EOF
+      - id: action
+        uses: .
+        with:
+          script: act-test-basic.sh
+      - name: Assert script ran
+        run: |
+          if [ ! -f "$RUNNER_TEMP/basic-marker.txt" ]; then
+            echo "FAIL: marker file not created"
+            exit 1
+          fi
+          ACTUAL="$(cat "$RUNNER_TEMP/basic-marker.txt")"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "script-ran" ]; then
+            echo "FAIL: unexpected marker content"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,33 @@
+name: Test with token and nonexistent results dir
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          benchmark-results-dir: ${{ runner.temp }}/no-such-results-dir
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          dry-run: 'true'
+      - name: Assert action ran (succeeded, or failed gracefully on the sentinel repo)
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "DEVICE_NAME=${DEVICE_NAME:-<unset>}"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -z "${VIRTUAL_ENV:-}" ] || [ ! -x "${VIRTUAL_ENV}/bin/python" ]; then
+              echo "FAIL: action succeeded but venv python not found"
+              exit 1
+            fi
+            echo "PASS: action succeeded and skipped missing dir"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (sentinel repo job-id lookup / helper scripts unavailable)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

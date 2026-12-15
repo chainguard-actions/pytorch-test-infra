@@ -1,0 +1,27 @@
+name: Test missing environment and pip files are ignored
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CONDA_PLUGINS_AUTO_ACCEPT_TOS: "yes"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          python-version: "3.12"
+          default-packages: "wheel"
+          environment-file: tests/fixtures/does-not-exist.txt
+          pip-requirements-file: tests/fixtures/does-not-exist-requirements.txt
+      - name: Assert env still created
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then echo "FAIL"; exit 1; fi
+          VER=$($CONDA_RUN python -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+          echo "python version: $VER"
+          if [ "$VER" != "3.12" ]; then echo "FAIL: expected 3.12"; exit 1; fi
+          echo "PASS"

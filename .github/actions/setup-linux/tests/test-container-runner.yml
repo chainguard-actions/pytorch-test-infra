@@ -1,0 +1,101 @@
+name: Test container runner (/.incontainer present)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Mark as container runner
+        run: |
+          touch /.incontainer 2>/dev/null || sudo touch /.incontainer
+          ls -la /.incontainer
+      - name: Install fake binaries on PATH
+        run: |
+          FAKE="$RUNNER_TEMP/fakebin"
+          mkdir -p "$FAKE"
+          LOG="$RUNNER_TEMP/docker-calls.log"
+          : > "$LOG"
+
+          cat > "$FAKE/curl" <<'EOF'
+          #!/bin/bash
+          case "$*" in
+            *169.254.169.254*) exit 22 ;;
+          esac
+          exec /usr/bin/curl "$@"
+          EOF
+
+          cat > "$FAKE/aws" <<'EOF'
+          #!/bin/bash
+          case "$1 $2" in
+            "sts get-caller-identity")
+              printf '{\n    "UserId": "AIDATEST",\n    "Account": "210987654321",\n    "Arn": "arn:aws:iam::210987654321:user/test"\n}\n'
+              ;;
+            "ecr get-login-password")
+              echo "fake-ecr-password"
+              ;;
+            *) echo "unexpected aws call: $*" >&2; exit 1 ;;
+          esac
+          EOF
+
+          cat > "$FAKE/docker" <<EOF
+          #!/bin/bash
+          echo "docker \$*" >> "$LOG"
+          case "\$1" in
+            login) cat > /dev/null ; exit 0 ;;
+            *) exit 0 ;;
+          esac
+          EOF
+
+          cat > "$FAKE/sudo" <<'EOF'
+          #!/bin/bash
+          exec "$@"
+          EOF
+
+          cat > "$FAKE/lspci" <<'EOF'
+          #!/bin/bash
+          echo "lspci-called" >> "$RUNNER_TEMP/lspci-called"
+          EOF
+
+          chmod +x "$FAKE"/*
+          echo "$FAKE" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Cleanup marker
+        if: always()
+        run: rm -f /.incontainer 2>/dev/null || sudo rm -f /.incontainer || true
+      - name: Assert ECR login happened
+        run: |
+          LOG="$RUNNER_TEMP/docker-calls.log"
+          cat "$LOG"
+          if ! grep -q "210987654321.dkr.ecr.us-east-1.amazonaws.com" "$LOG"; then
+            echo "FAIL: expected docker login to ECR registry"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert non-container steps were skipped
+        run: |
+          LOG="$RUNNER_TEMP/docker-calls.log"
+          if grep -q "system prune" "$LOG"; then
+            echo "FAIL: docker prune should be skipped in container runner"
+            exit 1
+          fi
+          if [ -f "$RUNNER_TEMP/lspci-called" ]; then
+            echo "FAIL: lspci check should be skipped in container runner"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert GPU_FLAG not set and env dirs exist
+        run: |
+          echo "GPU_FLAG='${GPU_FLAG:-}'"
+          if ls /dev/nvidia[0-9] >/dev/null 2>&1; then
+            echo "NVIDIA device present; skipping GPU_FLAG absence check"
+          elif [ -n "${GPU_FLAG:-}" ]; then
+            echo "FAIL: GPU_FLAG unexpectedly set"
+            exit 1
+          fi
+          if [ "$RUNNER_ARTIFACT_DIR" != "$RUNNER_TEMP/artifacts" ] || [ ! -d "$RUNNER_ARTIFACT_DIR" ]; then
+            echo "FAIL: RUNNER_ARTIFACT_DIR='$RUNNER_ARTIFACT_DIR'"
+            exit 1
+          fi
+          echo "PASS"

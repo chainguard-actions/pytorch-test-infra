@@ -1,0 +1,40 @@
+name: Test default (wait for ssh, no sessions)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker and who
+        run: |
+          BIN="$RUNNER_TEMP/fakebin"
+          LOG="$RUNNER_TEMP/calls.log"
+          mkdir -p "$BIN"
+          : > "$LOG"
+          printf '#!/bin/sh\necho "docker $*" >> "%s"\nexit 0\n' "$LOG" > "$BIN/docker"
+          printf '#!/bin/sh\necho "who called" >> "%s"\nexit 0\n' "$LOG" > "$BIN/who"
+          chmod +x "$BIN/docker" "$BIN/who"
+          echo "$BIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert action succeeded and cleanup ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          LOG="$RUNNER_TEMP/calls.log"
+          echo "outcome: $OUTCOME"
+          echo "--- calls ---"; cat "$LOG"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"; exit 1
+          fi
+          COUNT=$(grep -c "who called" "$LOG" || true)
+          echo "who call count: $COUNT"
+          if [ "$COUNT" -gt 1 ]; then
+            echo "FAIL: wait loop should exit after the first empty who check"; exit 1
+          fi
+          if ! grep -q "^docker system prune" "$LOG"; then
+            echo "FAIL: docker system prune not called"; exit 1
+          fi
+          echo "PASS"

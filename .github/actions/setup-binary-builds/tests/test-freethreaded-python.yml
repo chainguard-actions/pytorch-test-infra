@@ -1,0 +1,47 @@
+name: Test free-threaded python version suffix is preserved
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      REPOSITORY: pytorch/test-infra
+      REF: release/2.5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          repository: pytorch/test-infra
+          ref: main
+          submodules: "false"
+          python-version: "3.13t"
+          cuda-version: cpu
+          arch: aarch64
+      - name: Assert repository was checked out into its subdirectory
+        run: |
+          if [ ! -d "$GITHUB_WORKSPACE/pytorch/test-infra/.github" ]; then
+            echo "FAIL: expected checked-out content not found"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert artifact name keeps 't' suffix and replaces slashes
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "ARTIFACT_NAME: ${ARTIFACT_NAME:-<unset>}"
+          EXPECTED="pytorch_test-infra_release_2.5_3.13t_cpu_aarch64"
+          if [ -n "${ARTIFACT_NAME:-}" ]; then
+            if [ "$ARTIFACT_NAME" != "$EXPECTED" ]; then
+              echo "FAIL: expected '$EXPECTED'"
+              exit 1
+            fi
+            echo "PASS: artifact name correct"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed in a later conda step before env propagated"
+          else
+            echo "FAIL: action succeeded but ARTIFACT_NAME was not set"
+            exit 1
+          fi

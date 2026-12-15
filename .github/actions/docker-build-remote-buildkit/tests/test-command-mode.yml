@@ -1,0 +1,42 @@
+name: Test command mode
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker on PATH
+        run: |
+          mkdir -p /tmp/fakebin
+          rm -f /tmp/fake-create-called /tmp/fake-build-called /tmp/command-ran
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/usr/bin/env bash
+          if [ "$1" = "buildx" ] && [ "$2" = "create" ]; then
+            echo "$@" > /tmp/fake-create-called
+            exit 0
+          fi
+          if [ "$1" = "buildx" ] && [ "$2" = "build" ]; then
+            echo "$@" >> /tmp/fake-build-called
+          fi
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/docker
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          command: echo "hello from command" > /tmp/command-ran && echo done
+          tags: ghcr.io/example/ignored:tag
+          connect-delay: '0'
+      - name: Assert command ran and image output empty
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+        run: |
+          echo "image: '$IMAGE'"
+          [ -z "$IMAGE" ] || { echo "FAIL: image should be empty in command mode"; exit 1; }
+          [ -f /tmp/command-ran ] || { echo "FAIL: command did not run"; exit 1; }
+          grep -q "hello from command" /tmp/command-ran || { echo "FAIL: wrong command output"; exit 1; }
+          [ -f /tmp/fake-create-called ] || { echo "FAIL: builder was not registered"; exit 1; }
+          if [ -f /tmp/fake-build-called ]; then echo "FAIL: buildx build should not be called"; exit 1; fi
+          echo "PASS"

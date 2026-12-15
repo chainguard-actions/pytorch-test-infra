@@ -1,0 +1,36 @@
+name: Test BUILD_ENV_FILE is sourced and CONDA_RUN prefix is used
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare env file and script
+        run: |
+          cat > "$RUNNER_TEMP/build_env.sh" <<'EOF'
+          export CONDA_RUN="env FROM_CONDA_RUN=prefix-ok"
+          export FROM_ENV_FILE=sourced-ok
+          EOF
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/build_env.sh" >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/env-marker.txt"
+          cat > act-test-env.sh <<'EOF'
+          echo "${FROM_ENV_FILE:-missing} ${FROM_CONDA_RUN:-missing}" > "$RUNNER_TEMP/env-marker.txt"
+          EOF
+      - id: action
+        uses: .
+        with:
+          script: act-test-env.sh
+      - name: Assert env file sourced and CONDA_RUN applied
+        run: |
+          if [ ! -f "$RUNNER_TEMP/env-marker.txt" ]; then
+            echo "FAIL: marker file not created"
+            exit 1
+          fi
+          ACTUAL="$(cat "$RUNNER_TEMP/env-marker.txt")"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "sourced-ok prefix-ok" ]; then
+            echo "FAIL: expected 'sourced-ok prefix-ok'"
+            exit 1
+          fi
+          echo "PASS"

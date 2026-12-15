@@ -1,0 +1,64 @@
+name: Test late-report triage verdict list from file
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:8765/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: oidc-request-token
+      NO_PROXY: 127.0.0.1,localhost
+      no_proxy: 127.0.0.1,localhost
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC + relay stand-in
+        run: |
+          mkdir -p /tmp/crcr
+          nohup python3 -u "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 8765 /tmp/crcr > /tmp/crcr/server.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8765/health >/dev/null; then echo "server up"; exit 0; fi
+            sleep 0.5
+          done
+          cat /tmp/crcr/server.log
+          echo "FAIL: mock server did not start"
+          exit 1
+      - name: Write verdict list (60 reports -> 2 requests)
+        run: |
+          python3 - <<'EOF'
+          import json
+          reports = [{
+              "delivery_id": f"d{i}",
+              "workflow_name": "wf",
+              "job_name": f"job-{i}",
+              "check_run_id": 1000 + i,
+              "triage_verdict": {"schema_version": 1, "category": "flake",
+                                 "confidence": "low", "summary": "flaky"},
+          } for i in range(60)]
+          json.dump(reports, open("/tmp/verdicts.json", "w"))
+          EOF
+      - id: action
+        uses: .
+        with:
+          event-type: late-report
+          triage-verdict-list: '@/tmp/verdicts.json'
+          callback-url: http://127.0.0.1:8765/late
+      - name: Assert reports were chunked and sent
+        run: |
+          cat /tmp/crcr/auth.log
+          if [ ! -f /tmp/crcr/request-2.json ] || [ -f /tmp/crcr/request-3.json ]; then
+            echo "FAIL: expected exactly 2 requests"; exit 1
+          fi
+          python3 - <<'EOF'
+          import json, sys
+          a = json.load(open("/tmp/crcr/request-1.json"))
+          b = json.load(open("/tmp/crcr/request-2.json"))
+          print("chunk sizes:", len(a["reports"]), len(b["reports"]))
+          assert a["event_type"] == "late-report", a["event_type"]
+          assert b["event_type"] == "late-report", b["event_type"]
+          assert len(a["reports"]) == 50 and len(b["reports"]) == 10
+          names = [r["job_name"] for r in a["reports"] + b["reports"]]
+          assert names == [f"job-{i}" for i in range(60)], names
+          assert "workflow" not in a
+          EOF
+          grep -q "^/late Bearer fake-oidc-jwt$" /tmp/crcr/auth.log || { echo "FAIL: missing bearer token"; exit 1; }
+          echo "PASS"

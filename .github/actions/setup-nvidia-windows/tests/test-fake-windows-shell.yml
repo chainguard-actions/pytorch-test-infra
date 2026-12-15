@@ -1,0 +1,47 @@
+name: Test action invokes driver update and nvidia-smi (fake cmd shell)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake cmd shell on PATH
+        run: |
+          mkdir -p /tmp/fakebin
+          : > /tmp/fake-cmd.log
+          cat > /tmp/fakebin/cmd <<'EOF'
+          #!/bin/sh
+          # Fake Windows cmd: record the script contents it was asked to run.
+          echo "ARGS: $*" >> /tmp/fake-cmd.log
+          for arg in "$@"; do
+            a=$(printf '%s' "$arg" | sed 's/^CALL //; s/"//g')
+            if [ -n "$a" ] && [ -f "$a" ]; then
+              echo "--- script $a ---" >> /tmp/fake-cmd.log
+              cat "$a" >> /tmp/fake-cmd.log
+              echo "" >> /tmp/fake-cmd.log
+            fi
+          done
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/cmd
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert both steps ran through the cmd shell
+        run: |
+          echo "=== fake cmd log ==="
+          cat /tmp/fake-cmd.log
+          if ! grep -q "driver_update.bat" /tmp/fake-cmd.log; then
+            echo "FAIL: driver_update.bat was not invoked"
+            exit 1
+          fi
+          if ! grep -q "nvidia-smi" /tmp/fake-cmd.log; then
+            echo "FAIL: nvidia-smi verification was not invoked"
+            exit 1
+          fi
+          if ! grep -q 'scripts\\driver_update.bat' /tmp/fake-cmd.log; then
+            echo "FAIL: expected script path ..\\..\\scripts\\driver_update.bat"
+            exit 1
+          fi
+          echo "PASS"

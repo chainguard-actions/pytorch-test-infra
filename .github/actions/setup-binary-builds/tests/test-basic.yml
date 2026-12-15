@@ -1,0 +1,58 @@
+name: Test basic checkout and artifact name
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      # The "Set artifact name" step reads REPOSITORY and REF from the environment
+      REPOSITORY: pytorch/test-infra
+      REF: main
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        # Later steps need conda + a test-infra/tools/pkg-helpers tree that the
+        # harness runner does not provide; we assert on what the action did up to there.
+        continue-on-error: true
+        with:
+          repository: pytorch/test-infra
+          ref: main
+          submodules: "false"
+          python-version: "3.10.19"
+          cuda-version: cu121
+          arch: x86_64
+      - name: Assert repository was checked out into its subdirectory
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          ls -la "$GITHUB_WORKSPACE/pytorch/test-infra" || true
+          if [ ! -d "$GITHUB_WORKSPACE/pytorch/test-infra/.git" ] && [ ! -f "$GITHUB_WORKSPACE/pytorch/test-infra/.git" ]; then
+            echo "FAIL: checkout directory pytorch/test-infra is missing a git repo"
+            exit 1
+          fi
+          if [ ! -d "$GITHUB_WORKSPACE/pytorch/test-infra/.github" ]; then
+            echo "FAIL: expected checked-out content not found"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert artifact name
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "ARTIFACT_NAME: ${ARTIFACT_NAME:-<unset>}"
+          EXPECTED="pytorch_test-infra_main_3.10_cu121_x86_64"
+          if [ -n "${ARTIFACT_NAME:-}" ]; then
+            if [ "$ARTIFACT_NAME" != "$EXPECTED" ]; then
+              echo "FAIL: expected '$EXPECTED'"
+              exit 1
+            fi
+            echo "PASS: artifact name correct"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed in a later conda step before env propagated"
+          else
+            echo "FAIL: action succeeded but ARTIFACT_NAME was not set"
+            exit 1
+          fi

@@ -1,0 +1,56 @@
+name: Test basic setup of TD scorer
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure tools/torchci exists (create minimal package if missing)
+        run: |
+          if [ -f tools/torchci/requirements.txt ]; then
+            echo "Using real tools/torchci from the repository"
+            ls tools/torchci
+          else
+            echo "tools/torchci missing; creating minimal package"
+            mkdir -p tools/torchci/torchci
+            : > tools/torchci/requirements.txt
+            echo '__version__ = "0.0.0"' > tools/torchci/torchci/__init__.py
+            cat > tools/torchci/pyproject.toml <<'EOF'
+          [build-system]
+          requires = ["setuptools>=61"]
+          build-backend = "setuptools.build_meta"
+
+          [project]
+          name = "torchci"
+          version = "0.0.0"
+
+          [tool.setuptools]
+          packages = ["torchci"]
+          EOF
+          fi
+      - id: action
+        uses: .
+      - name: Assert python 3.11 is active
+        run: |
+          v="$(python -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
+          echo "python version: $v"
+          if [ "$v" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert tools/torchci installed in editable mode
+        run: |
+          python -m pip list --editable 2>/dev/null | tee /tmp/editable.txt
+          if ! python -m pip list --editable --format=json 2>/dev/null | python -c '
+          import json, os, sys
+          pkgs = json.load(sys.stdin)
+          target = os.path.realpath(os.path.join(os.environ["GITHUB_WORKSPACE"], "tools", "torchci"))
+          ok = any(os.path.realpath(p.get("editable_project_location", "")) == target for p in pkgs)
+          sys.exit(0 if ok else 1)
+          '; then
+            echo "FAIL: no editable package installed from tools/torchci"
+            exit 1
+          fi
+          echo "PASS"

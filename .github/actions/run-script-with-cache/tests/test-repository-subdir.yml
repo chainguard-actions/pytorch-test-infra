@@ -1,0 +1,35 @@
+name: Test script runs inside repository subdirectory
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare env file and script in subdir
+        run: |
+          printf 'export CONDA_RUN=""\n' > "$RUNNER_TEMP/build_env.sh"
+          echo "BUILD_ENV_FILE=$RUNNER_TEMP/build_env.sh" >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/subdir-marker.txt"
+          mkdir -p act-test-subrepo
+          cat > act-test-subrepo/run.sh <<'EOF'
+          basename "$(pwd)" > "$RUNNER_TEMP/subdir-marker.txt"
+          EOF
+      - id: action
+        uses: .
+        with:
+          repository: act-test-subrepo
+          script: run.sh
+      - name: Assert script ran in subdirectory
+        run: |
+          if [ ! -f "$RUNNER_TEMP/subdir-marker.txt" ]; then
+            echo "FAIL: marker file not created"
+            exit 1
+          fi
+          ACTUAL="$(cat "$RUNNER_TEMP/subdir-marker.txt")"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "act-test-subrepo" ]; then
+            echo "FAIL: expected working dir 'act-test-subrepo'"
+            exit 1
+          fi
+          echo "PASS"

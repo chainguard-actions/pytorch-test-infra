@@ -1,0 +1,22 @@
+name: Test environment file
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CONDA_PLUGINS_AUTO_ACCEPT_TOS: "yes"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          python-version: "3.10"
+          default-packages: "wheel"
+          environment-file: tests/fixtures/conda-packages.txt
+      - name: Assert conda package from env file installed
+        run: |
+          $CONDA_RUN python -c 'import six; print(six.__version__)' || { echo "FAIL: six not installed"; exit 1; }
+          "$RUNNER_TEMP/miniconda/bin/conda" list -p "$CONDA_PREFIX" | tee /tmp/list.txt
+          grep -qE '^six[[:space:]]' /tmp/list.txt || { echo "FAIL: six not in conda list"; exit 1; }
+          echo "PASS"

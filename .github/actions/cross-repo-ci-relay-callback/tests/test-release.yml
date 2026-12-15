@@ -1,0 +1,67 @@
+name: Test release self-report
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:8765/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: oidc-request-token
+      NO_PROXY: 127.0.0.1,localhost
+      no_proxy: 127.0.0.1,localhost
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC + relay stand-in
+        run: |
+          mkdir -p /tmp/crcr
+          nohup python3 -u "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 8765 /tmp/crcr > /tmp/crcr/server.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8765/health >/dev/null; then echo "server up"; exit 0; fi
+            sleep 0.5
+          done
+          cat /tmp/crcr/server.log
+          echo "FAIL: mock server did not start"
+          exit 1
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: failure
+          event-type: release
+          delivery-id: fedcba9876543210fedcba9876543210fedcba98
+          release-tag: v2.9.0-rc1
+          failed-tests-detail: '[{"name":"test_foo","classname":"TestBar","message":"AssertionError"}]'
+          triage-verdict: '{"schema_version":1,"category":"backend","confidence":"high","summary":"driver bug"}'
+          callback-url: http://127.0.0.1:8765/callback
+      - name: Assert release payload
+        run: |
+          echo "--- payload"; cat /tmp/crcr/request-1.json; echo
+          python3 - <<'EOF'
+          import json, sys
+          p = json.load(open("/tmp/crcr/request-1.json"))
+          w = p["workflow"]
+          sha = "fedcba9876543210fedcba9876543210fedcba98"
+          checks = {
+              "event_type": (p.get("event_type"), "release"),
+              "delivery_id": (p.get("delivery_id"), sha),
+              "release_tag": (p.get("release_tag"), "v2.9.0-rc1"),
+              "head_sha": (p["payload"]["head_sha"], sha),
+              "status": (w["status"], "completed"),
+              "conclusion": (w["conclusion"], "failure"),
+              "job_name": (w["job_name"], "test"),
+              "failed_tests_detail": (w.get("failed_tests_detail"),
+                  [{"name": "test_foo", "classname": "TestBar", "message": "AssertionError"}]),
+              "triage_verdict": (w.get("triage_verdict"),
+                  {"schema_version": 1, "category": "backend", "confidence": "high", "summary": "driver bug"}),
+          }
+          bad = False
+          for k, (actual, expected) in checks.items():
+              print(f"{k}: {actual!r}")
+              if actual != expected:
+                  print(f"FAIL: {k} expected {expected!r}")
+                  bad = True
+          if "artifact_url" in w or "test_results" in w:
+              print("FAIL: optional fields should be absent when unset"); bad = True
+          sys.exit(1 if bad else 0)
+          EOF
+          echo "PASS"

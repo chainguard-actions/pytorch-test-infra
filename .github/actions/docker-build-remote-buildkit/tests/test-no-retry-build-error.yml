@@ -1,0 +1,42 @@
+name: Test real build errors are not retried
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker that fails after build started
+        run: |
+          mkdir -p /tmp/fakebin
+          rm -f /tmp/fake-build-count
+          cat > /tmp/fakebin/docker <<'EOF'
+          #!/usr/bin/env bash
+          if [ "$1" = "buildx" ] && [ "$2" = "build" ]; then
+            n=$(cat /tmp/fake-build-count 2>/dev/null || echo 0)
+            echo $((n+1)) > /tmp/fake-build-count
+            echo "#1 [internal] load build definition from Dockerfile"
+            echo "#5 [2/3] RUN false"
+            echo "ERROR: process did not complete successfully: connection reset"
+            exit 7
+          fi
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/docker
+          echo /tmp/fakebin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          tags: ghcr.io/example/img:broken
+          connect-attempts: '5'
+          connect-delay: '0'
+      - name: Assert failure with a single attempt
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          count=$(cat /tmp/fake-build-count)
+          echo "outcome: $OUTCOME attempts: $count"
+          [ "$OUTCOME" = "failure" ] || { echo "FAIL: expected failure"; exit 1; }
+          [ "$count" = "1" ] || { echo "FAIL: expected exactly 1 attempt"; exit 1; }
+          echo "PASS"

@@ -1,0 +1,78 @@
+name: Test nightly self-report (completed)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONS_ID_TOKEN_REQUEST_URL: http://127.0.0.1:8765/token?api-version=2.0
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: oidc-request-token
+      NO_PROXY: 127.0.0.1,localhost
+      no_proxy: 127.0.0.1,localhost
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Start local OIDC + relay stand-in
+        run: |
+          mkdir -p /tmp/crcr
+          nohup python3 -u "$GITHUB_WORKSPACE/tests/fixtures/mock_relay.py" 8765 /tmp/crcr > /tmp/crcr/server.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8765/health >/dev/null; then echo "server up"; exit 0; fi
+            sleep 0.5
+          done
+          cat /tmp/crcr/server.log
+          echo "FAIL: mock server did not start"
+          exit 1
+      - id: action
+        uses: .
+        with:
+          status: completed
+          conclusion: success
+          event-type: nightly
+          delivery-id: 0123456789abcdef0123456789abcdef01234567
+          job-name: build-cpu
+          test-results: '{"passed": 10, "failed": 2, "skipped": 1}'
+          artifact-url: https://example.com/artifacts/42
+          callback-url: http://127.0.0.1:8765/callback/
+      - name: Assert payload sent to relay
+        run: |
+          cat /tmp/crcr/server.log || true
+          echo "--- token requests"; cat /tmp/crcr/token_requests.log
+          echo "--- auth"; cat /tmp/crcr/auth.log
+          echo "--- payload"; cat /tmp/crcr/request-1.json; echo
+          if [ -f /tmp/crcr/request-2.json ]; then echo "FAIL: expected exactly one request"; exit 1; fi
+          grep -q "audience=pytorch-cross-repo-ci-relay" /tmp/crcr/token_requests.log || { echo "FAIL: wrong OIDC audience"; exit 1; }
+          grep -q "^/callback Bearer fake-oidc-jwt$" /tmp/crcr/auth.log || { echo "FAIL: missing bearer token / wrong path"; exit 1; }
+          python3 - <<'EOF'
+          import json, sys
+          p = json.load(open("/tmp/crcr/request-1.json"))
+          w = p["workflow"]
+          sha = "0123456789abcdef0123456789abcdef01234567"
+          checks = {
+              "event_type": (p.get("event_type"), "nightly"),
+              "delivery_id": (p.get("delivery_id"), sha),
+              "repo": (p["payload"]["repository"]["full_name"], "pytorch/pytorch"),
+              "head_sha": (p["payload"]["head_sha"], sha),
+              "schema_version": (w["schema_version"], "1"),
+              "status": (w["status"], "completed"),
+              "conclusion": (w["conclusion"], "success"),
+              "job_name": (w["job_name"], "build-cpu"),
+              "name": (w["name"], "Test nightly self-report (completed)"),
+              "test_results": (w["test_results"], {"passed": 10, "failed": 2, "skipped": 1}),
+              "artifact_url": (w["artifact_url"], "https://example.com/artifacts/42"),
+          }
+          bad = False
+          for k, (actual, expected) in checks.items():
+              print(f"{k}: {actual!r}")
+              if actual != expected:
+                  print(f"FAIL: {k} expected {expected!r}")
+                  bad = True
+          for k in ("started_at", "completed_at", "check_run_id", "run_id", "url"):
+              print(f"{k}: {w.get(k)!r}")
+              if not w.get(k):
+                  print(f"FAIL: {k} should be set")
+                  bad = True
+          if "release_tag" in p:
+              print("FAIL: release_tag should not be present for nightly"); bad = True
+          sys.exit(1 if bad else 0)
+          EOF
+          echo "PASS"

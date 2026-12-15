@@ -1,0 +1,48 @@
+name: Test basic usage (both teardown steps run)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install a powershell shim (this action is Windows-only; act runs on Linux)
+        run: |
+          mkdir -p /tmp/psshim
+          : > /tmp/psshim/invocations.log
+          cat > /tmp/psshim/powershell <<'EOF'
+          #!/bin/bash
+          # Record each script powershell is asked to run, then succeed.
+          script="$(printf '%s\n' "$@" | grep -oE "[^' \"]+\.ps1" | head -n1)"
+          echo "=== INVOCATION: $script" >> /tmp/psshim/invocations.log
+          if [ -n "$script" ] && [ -f "$script" ]; then
+            cat "$script" >> /tmp/psshim/invocations.log
+          else
+            echo "ARGS: $*" >> /tmp/psshim/invocations.log
+          fi
+          # Scripts may not end with a newline; terminate the record explicitly.
+          echo "" >> /tmp/psshim/invocations.log
+          exit 0
+          EOF
+          chmod +x /tmp/psshim/powershell
+          echo "/tmp/psshim" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert both powershell steps were executed
+        run: |
+          cat /tmp/psshim/invocations.log
+          count=$(grep -o '=== INVOCATION' /tmp/psshim/invocations.log | wc -l)
+          echo "invocations: $count"
+          if [ "$count" -ne 2 ]; then
+            echo "FAIL: expected 2 powershell invocations"
+            exit 1
+          fi
+          if ! grep -q 'Get-SSH-Users' /tmp/psshim/invocations.log; then
+            echo "FAIL: drain-sessions step did not run"
+            exit 1
+          fi
+          if ! grep -q 'Get-SSH-Sessions' /tmp/psshim/invocations.log; then
+            echo "FAIL: kill-sessions step did not run"
+            exit 1
+          fi
+          echo "PASS"
