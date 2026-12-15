@@ -1,0 +1,81 @@
+name: Test basic nightly commit creation
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up a local fake remote and redirect github.com to it
+        run: |
+          set -e
+          git config --global user.email "test@example.com"
+          git config --global user.name "Test User"
+          REMOTE=/tmp/fake-remote/test-owner/test-repo
+          rm -rf /tmp/fake-remote /tmp/seed
+          mkdir -p /tmp/fake-remote/test-owner
+          git init --bare "$REMOTE"
+          git init /tmp/seed
+          cd /tmp/seed
+          git checkout -b main
+          echo "initial" > file.txt
+          git add file.txt
+          git commit -m "initial commit"
+          git push "$REMOTE" main:refs/heads/nightly
+          echo "main content" > file.txt
+          echo "new" > added.txt
+          git add -A
+          git commit -m "main commit"
+          git push "$REMOTE" main:refs/heads/main
+          echo "OLD_NIGHTLY=$(git -C "$REMOTE" rev-parse refs/heads/nightly)" >> "$GITHUB_ENV"
+          echo "MAIN_SHA=$(git -C "$REMOTE" rev-parse refs/heads/main)" >> "$GITHUB_ENV"
+          echo "MAIN_TREE=$(git -C "$REMOTE" rev-parse 'refs/heads/main^{tree}')" >> "$GITHUB_ENV"
+          # Redirect all github.com fetches/pushes to the local fake remote
+          git config --global url."file:///tmp/fake-remote/".insteadOf "https://github.com/"
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+          repository: test-owner/test-repo
+          ref: main
+          path: nightly-checkout
+      - name: Assert nightly branch was updated correctly
+        run: |
+          set -e
+          git config --global --unset-all url."file:///tmp/fake-remote/".insteadOf || true
+          REMOTE=/tmp/fake-remote/test-owner/test-repo
+          NEW_NIGHTLY=$(git -C "$REMOTE" rev-parse refs/heads/nightly)
+          echo "old nightly: $OLD_NIGHTLY"
+          echo "new nightly: $NEW_NIGHTLY"
+          if [ "$NEW_NIGHTLY" = "$OLD_NIGHTLY" ]; then
+            echo "FAIL: nightly branch was not updated"
+            exit 1
+          fi
+          PARENT=$(git -C "$REMOTE" rev-parse "${NEW_NIGHTLY}^")
+          echo "parent: $PARENT"
+          if [ "$PARENT" != "$OLD_NIGHTLY" ]; then
+            echo "FAIL: new nightly commit parent should be old nightly"
+            exit 1
+          fi
+          TREE=$(git -C "$REMOTE" rev-parse "${NEW_NIGHTLY}^{tree}")
+          echo "tree: $TREE (expected $MAIN_TREE)"
+          if [ "$TREE" != "$MAIN_TREE" ]; then
+            echo "FAIL: nightly tree does not match main tree"
+            exit 1
+          fi
+          MSG=$(git -C "$REMOTE" log -1 --format=%s "$NEW_NIGHTLY")
+          echo "message: $MSG"
+          TODAY=$(date +"%Y-%m-%d")
+          case "$MSG" in
+            *"nightly release (${MAIN_SHA})"*) ;;
+            *) echo "FAIL: unexpected commit message"; exit 1 ;;
+          esac
+          case "$MSG" in
+            "${TODAY}"*|"$(date -d yesterday +%Y-%m-%d)"*) ;;
+            *) echo "FAIL: commit message does not start with date"; exit 1 ;;
+          esac
+          if [ ! -f "$GITHUB_WORKSPACE/nightly-checkout/added.txt" ]; then
+            echo "FAIL: checkout path missing expected file"
+            exit 1
+          fi
+          echo "PASS"

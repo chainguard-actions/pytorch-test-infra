@@ -1,0 +1,138 @@
+name: Test basic usage (non-container runner, mocked AWS/docker/EC2)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Ensure not flagged as a container runner
+        run: |
+          rm -f /.inarc /.incontainer 2>/dev/null || sudo rm -f /.inarc /.incontainer 2>/dev/null || true
+          if [ -f /.inarc ] || [ -f /.incontainer ]; then
+            echo "Cannot remove container marker files; environment unsuitable"
+            exit 1
+          fi
+
+      - name: Install mock binaries (curl, aws, docker, sudo, systemctl)
+        run: |
+          MOCK="$RUNNER_TEMP/mockbin"
+          LOG="$RUNNER_TEMP/mock.log"
+          mkdir -p "$MOCK"
+          : > "$LOG"
+
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+          cat > "$MOCK/curl" <<EOF
+          #!/bin/bash
+          case "\$*" in
+            *169.254.169.254/latest/api/token*) echo "fake-imds-token"; exit 0 ;;
+            *169.254.169.254/latest/meta-data/ami-id*) echo "ami-0123456789abcdef0"; exit 0 ;;
+            *169.254.169.254/latest/meta-data/instance-id*) echo "i-0123456789abcdef0"; exit 0 ;;
+            *169.254.169.254/latest/meta-data/instance-type*) echo "c5.large"; exit 0 ;;
+            *169.254.169.254*) exit 22 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+
+          cat > "$MOCK/aws" <<EOF
+          #!/bin/bash
+          echo "aws \$*" >> "$LOG"
+          if [ "\$1" = "sts" ] && [ "\$2" = "get-caller-identity" ]; then
+            printf '{\n    "UserId": "AIDAEXAMPLE",\n    "Account": "123456789012",\n    "Arn": "arn:aws:iam::123456789012:user/test"\n}\n'
+            exit 0
+          fi
+          if [ "\$1" = "ecr" ] && [ "\$2" = "get-login-password" ]; then
+            echo "fake-ecr-password"
+            exit 0
+          fi
+          exit 1
+          EOF
+
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/bash
+          if [ "\$1" = "login" ]; then
+            pw="\$(cat)"
+            echo "docker \$* stdin=\$pw" >> "$LOG"
+            exit 0
+          fi
+          echo "docker \$*" >> "$LOG"
+          case "\$1" in
+            ps) exit 0 ;;
+            stop) exit 1 ;;
+          esac
+          exit 0
+          EOF
+
+          cat > "$MOCK/sudo" <<'EOF'
+          #!/bin/bash
+          exec "$@"
+          EOF
+
+          cat > "$MOCK/systemctl" <<EOF
+          #!/bin/bash
+          echo "systemctl \$*" >> "$LOG"
+          exit 0
+          EOF
+
+          chmod +x "$MOCK"/*
+          echo "$MOCK" >> "$GITHUB_PATH"
+
+      - id: action
+        uses: .
+
+      - name: Assert ECR login used mocked account and password
+        run: |
+          LOG="$RUNNER_TEMP/mock.log"
+          cat "$LOG"
+          if ! grep -q "^aws sts get-caller-identity" "$LOG"; then
+            echo "FAIL: aws sts get-caller-identity not called"; exit 1
+          fi
+          if ! grep -q "^aws ecr get-login-password --region us-east-1" "$LOG"; then
+            echo "FAIL: aws ecr get-login-password not called with us-east-1"; exit 1
+          fi
+          if ! grep -q "^docker login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com stdin=fake-ecr-password" "$LOG"; then
+            echo "FAIL: docker login not called with expected registry/password"; exit 1
+          fi
+          echo "PASS"
+
+      - name: Assert docker cleanup ran
+        run: |
+          LOG="$RUNNER_TEMP/mock.log"
+          if ! grep -q "^docker system prune -af" "$LOG"; then
+            echo "FAIL: docker system prune -af not called"; exit 1
+          fi
+          if ! grep -q "^docker ps -q" "$LOG"; then
+            echo "FAIL: docker ps -q not called"; exit 1
+          fi
+          echo "PASS"
+
+      - name: Assert runner env directories exported and created
+        run: |
+          for pair in "RUNNER_ARTIFACT_DIR:artifacts" "RUNNER_TEST_RESULTS_DIR:test-results" "RUNNER_DOCS_DIR:docs"; do
+            name="${pair%%:*}"; sub="${pair##*:}"
+            val="${!name:-}"
+            echo "$name=$val"
+            if [ "$val" != "${RUNNER_TEMP}/${sub}" ]; then
+              echo "FAIL: $name expected ${RUNNER_TEMP}/${sub}"; exit 1
+            fi
+            if [ ! -d "$val" ]; then
+              echo "FAIL: directory $val does not exist"; exit 1
+            fi
+          done
+          echo "PASS"
+
+      - name: Assert github env file preserved
+        run: |
+          F="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          if [ ! -f "$F" ]; then
+            echo "FAIL: $F missing"; exit 1
+          fi
+          for prefix in GITHUB CI RUNNER; do
+            if ! grep -q "^${prefix}" "$F"; then
+              echo "FAIL: no ${prefix}* lines in $F"; exit 1
+            fi
+          done
+          echo "PASS"

@@ -1,0 +1,37 @@
+name: Test linux export (no quotes)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install export script stand-in and clean env file
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/test-infra/.github/scripts"
+          cp "$GITHUB_WORKSPACE/tests/fixtures/export_matrix_variables.py" \
+            "$GITHUB_WORKSPACE/test-infra/.github/scripts/export_matrix_variables.py"
+          rm -f "${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}" "${RUNNER_TEMP}/matrix_to_export.json"
+      - id: action
+        uses: .
+        with:
+          binary-matrix: '{"python_version": "3.10", "gpu_arch_type": "cuda"}'
+          target-os: linux
+      - name: Assert exported variables without quotes
+        run: |
+          ENV_FILE="${RUNNER_TEMP}/github_env_${GITHUB_RUN_ID}"
+          if [ ! -f "${RUNNER_TEMP}/matrix_to_export.json" ]; then
+            echo "FAIL: matrix_to_export.json not written"; exit 1
+          fi
+          echo "matrix file:"; cat "${RUNNER_TEMP}/matrix_to_export.json"
+          grep -q '"python_version": "3.10"' "${RUNNER_TEMP}/matrix_to_export.json" || { echo "FAIL: matrix content mismatch"; exit 1; }
+          if [ ! -f "$ENV_FILE" ]; then
+            echo "FAIL: env file $ENV_FILE not created"; exit 1
+          fi
+          echo "env file:"; cat "$ENV_FILE"
+          grep -qx 'PYTHON_VERSION=3.10' "$ENV_FILE" || { echo "FAIL: PYTHON_VERSION=3.10 missing"; exit 1; }
+          grep -qx 'GPU_ARCH_TYPE=cuda' "$ENV_FILE" || { echo "FAIL: GPU_ARCH_TYPE=cuda missing"; exit 1; }
+          if grep -q '"' "$ENV_FILE"; then
+            echo "FAIL: linux output must not contain quotes"; exit 1
+          fi
+          echo "PASS"

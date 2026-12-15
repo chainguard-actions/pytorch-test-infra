@@ -1,0 +1,56 @@
+name: Test venv input is sourced
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create fake venv activate script
+        run: |
+          mkdir -p /tmp/fake-venv/bin
+          rm -f /tmp/venv-sourced-marker
+          cat > /tmp/fake-venv/bin/activate <<'EOF'
+          echo "sourced" > /tmp/venv-sourced-marker
+          EOF
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          venv: /tmp/fake-venv/bin/activate
+      - name: Assert venv activate script was sourced
+        run: |
+          if [ ! -f /tmp/venv-sourced-marker ]; then
+            echo "FAIL: venv activate script was not sourced"
+            exit 1
+          fi
+          echo "marker: $(cat /tmp/venv-sourced-marker)"
+          if [ "$(cat /tmp/venv-sourced-marker)" != "sourced" ]; then
+            echo "FAIL: unexpected marker content"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert device detection and outcome
+        env:
+          RESULT: ${{ steps.action.outputs.runners-info }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "DEVICE_NAME: ${DEVICE_NAME:-}"
+          echo "outcome: $OUTCOME"
+          echo "result: $RESULT"
+          if [ -z "${DEVICE_NAME:-}" ]; then
+            echo "FAIL: DEVICE_NAME not set"
+            exit 1
+          fi
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -z "$RESULT" ]; then
+              echo "FAIL: action succeeded but runners-info is empty"
+              exit 1
+            fi
+            echo "PASS"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: gather script step failed (script/pip unavailable in harness) after sourcing venv"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

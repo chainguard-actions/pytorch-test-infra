@@ -1,0 +1,63 @@
+name: Test all buildx options with push disabled
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          rm -rf /tmp/fake-docker
+          mkdir -p /tmp/fake-docker/bin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker.sh" /tmp/fake-docker/bin/docker
+          chmod +x /tmp/fake-docker/bin/docker
+          echo success > /tmp/fake-docker/mode
+          echo /tmp/fake-docker/bin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/pytorch/full:v1
+          context: docker/ctx
+          file: docker/ctx/Dockerfile.custom
+          target: builder
+          push: 'false'
+          build-args: |
+            FOO=bar
+            PY_VERSION=3.12
+          labels: |
+            org.opencontainers.image.title=My Image
+            org.opencontainers.image.revision=abc
+          cache-from: |
+            type=registry,ref=ghcr.io/pytorch/full:cache
+          cache-to: |
+            type=registry,ref=ghcr.io/pytorch/full:cache,mode=max
+      - name: Assert output
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          [ "$ACTUAL" = "ghcr.io/pytorch/full:v1" ] || { echo "FAIL"; exit 1; }
+          echo "PASS"
+      - name: Assert args
+        run: |
+          args=/tmp/fake-docker/build-args.txt
+          cat "$args"
+          has_pair() {
+            # flag $1 immediately followed by value $2
+            awk -v f="$1" -v v="$2" 'prev==f && $0==v {found=1} {prev=$0} END {exit !found}' "$args"
+          }
+          has_pair --file docker/ctx/Dockerfile.custom || { echo "FAIL: --file"; exit 1; }
+          has_pair --target builder || { echo "FAIL: --target"; exit 1; }
+          has_pair --build-arg FOO=bar || { echo "FAIL: build-arg FOO"; exit 1; }
+          has_pair --build-arg PY_VERSION=3.12 || { echo "FAIL: build-arg PY_VERSION"; exit 1; }
+          has_pair --label "org.opencontainers.image.title=My Image" || { echo "FAIL: label title"; exit 1; }
+          has_pair --label org.opencontainers.image.revision=abc || { echo "FAIL: label revision"; exit 1; }
+          has_pair --cache-from type=registry,ref=ghcr.io/pytorch/full:cache || { echo "FAIL: cache-from"; exit 1; }
+          has_pair --cache-to type=registry,ref=ghcr.io/pytorch/full:cache,mode=max || { echo "FAIL: cache-to"; exit 1; }
+          n="$(grep -Fxc -- '--build-arg' "$args")"; [ "$n" = "2" ] || { echo "FAIL: expected 2 build-args, got $n"; exit 1; }
+          n="$(grep -Fxc -- '--label' "$args")"; [ "$n" = "2" ] || { echo "FAIL: expected 2 labels, got $n"; exit 1; }
+          if grep -Fxq -- '--push' "$args"; then echo "FAIL: --push present with push=false"; exit 1; fi
+          last="$(tail -n1 "$args")"
+          [ "$last" = "docker/ctx" ] || { echo "FAIL: expected context 'docker/ctx' last, got '$last'"; exit 1; }
+          echo "PASS"

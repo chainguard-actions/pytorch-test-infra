@@ -1,0 +1,75 @@
+name: Test basic TD scorer setup
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Ensure tools/torchci exists (create a minimal stand-in if absent)
+        id: prep
+        run: |
+          if [ -f tools/torchci/requirements.txt ] && { [ -f tools/torchci/pyproject.toml ] || [ -f tools/torchci/setup.py ]; }; then
+            echo "Using real tools/torchci from the checkout"
+            echo "fake=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Creating minimal tools/torchci stand-in"
+            mkdir -p tools/torchci/torchci
+            printf 'six\n' > tools/torchci/requirements.txt
+            cat > tools/torchci/pyproject.toml <<'EOF'
+          [build-system]
+          requires = ["setuptools>=61"]
+          build-backend = "setuptools.build_meta"
+
+          [project]
+          name = "torchci"
+          version = "0.0.1"
+
+          [tool.setuptools]
+          packages = ["torchci"]
+          EOF
+            echo 'MARKER = "td-scorer-test"' > tools/torchci/torchci/__init__.py
+            echo "fake=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: action
+        uses: .
+
+      - name: Assert python 3.11 is active
+        run: |
+          v="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $v"
+          if [ "$v" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"
+
+      - name: Assert tools/torchci installed in editable mode
+        run: |
+          python -m pip list --editable --format=json > /tmp/editable.json
+          cat /tmp/editable.json
+          python - <<'EOF'
+          import json, os, sys
+          data = json.load(open("/tmp/editable.json"))
+          target = os.path.realpath(os.path.join(os.environ["GITHUB_WORKSPACE"], "tools", "torchci"))
+          for pkg in data:
+              loc = pkg.get("editable_project_location")
+              if loc and os.path.realpath(loc) == target:
+                  print("PASS: editable install found:", pkg["name"], loc)
+                  sys.exit(0)
+          print("FAIL: no editable install at", target)
+          sys.exit(1)
+          EOF
+
+      - name: Assert stand-in requirements and package importable
+        if: steps.prep.outputs.fake == 'true'
+        run: |
+          out="$(cd /tmp && python -c 'import six, torchci; print(torchci.MARKER)')"
+          echo "marker: $out"
+          if [ "$out" != "td-scorer-test" ]; then
+            echo "FAIL: torchci package not importable or wrong marker"
+            exit 1
+          fi
+          echo "PASS"

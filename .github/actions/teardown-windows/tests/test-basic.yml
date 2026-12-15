@@ -1,0 +1,57 @@
+name: Test basic teardown (powershell shimmed)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install a fake powershell on PATH (Linux runner has no Windows sessions/CIM)
+        run: |
+          mkdir -p "$HOME/ps-shim-bin"
+          rm -rf /tmp/ps-shim
+          cat > "$HOME/ps-shim-bin/powershell" <<'EOF'
+          #!/bin/bash
+          log=/tmp/ps-shim
+          mkdir -p "$log"
+          n=$(ls "$log" | grep -c '^args-' || true)
+          echo "$*" > "$log/args-$n.txt"
+          f=$(echo "$*" | sed -n "s/.*\. '\([^']*\)'.*/\1/p")
+          if [ -n "$f" ] && [ -f "$f" ]; then cp "$f" "$log/script-$n.ps1"; fi
+          exit 0
+          EOF
+          chmod +x "$HOME/ps-shim-bin/powershell"
+          echo "$HOME/ps-shim-bin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert both powershell steps ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          ls -la /tmp/ps-shim || true
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: action outcome was '$OUTCOME'"
+            exit 1
+          fi
+          COUNT=$(ls /tmp/ps-shim | grep -c '^args-' || true)
+          echo "invocations: $COUNT"
+          if [ "$COUNT" != "2" ]; then
+            echo "FAIL: expected 2 powershell invocations"
+            exit 1
+          fi
+          if ls /tmp/ps-shim/script-*.ps1 >/dev/null 2>&1; then
+            cat /tmp/ps-shim/script-*.ps1
+            if ! cat /tmp/ps-shim/script-*.ps1 | grep -q 'Get-SSH-Users'; then
+              echo "FAIL: drain script not found"
+              exit 1
+            fi
+            if ! cat /tmp/ps-shim/script-*.ps1 | grep -q 'Stop-Process'; then
+              echo "FAIL: kill-sessions script not found"
+              exit 1
+            fi
+          else
+            echo "WARN: script files not captured; args were:"
+            cat /tmp/ps-shim/args-*.txt
+          fi
+          echo "PASS"

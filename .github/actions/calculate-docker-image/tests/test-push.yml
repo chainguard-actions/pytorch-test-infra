@@ -1,0 +1,57 @@
+name: Test always-rebuild with push pushes image
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws and docker CLIs
+        run: |
+          rm -f /tmp/fake-aws.log /tmp/fake-docker.log /tmp/fake-docker-pushed /tmp/fake-build-args.txt
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          mkdir -p "$FAKEBIN"
+          cat > "$FAKEBIN/aws" <<'EOF'
+          #!/usr/bin/env bash
+          echo "aws $*" >> /tmp/fake-aws.log
+          echo "fake-password"
+          EOF
+          cat > "$FAKEBIN/docker" <<'EOF'
+          #!/usr/bin/env bash
+          echo "docker $*" >> /tmp/fake-docker.log
+          case "$1" in
+            login) cat >/dev/null; exit 0 ;;
+            manifest) [ -f /tmp/fake-docker-pushed ] && exit 0; exit 1 ;;
+            push) touch /tmp/fake-docker-pushed; exit 0 ;;
+          esac
+          exit 0
+          EOF
+          chmod +x "$FAKEBIN/aws" "$FAKEBIN/docker"
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+          chmod +x tests/fixtures/docker-build/build.sh
+      - id: action
+        uses: .
+        with:
+          docker-image-name: myimg
+          docker-build-dir: tests/fixtures/docker-build
+          docker-registry: registry.example.com
+          repo-name: myrepo
+          always-rebuild: "true"
+          push: "true"
+      - name: Assert image was pushed
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          HASH=$(git rev-parse HEAD:tests/fixtures/docker-build)
+          EXPECTED="registry.example.com/myrepo/myimg:${HASH}"
+          echo "actual: $ACTUAL"
+          cat /tmp/fake-docker.log || true
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL: expected '$EXPECTED'"
+            exit 1
+          fi
+          if ! grep -qF "docker push ${EXPECTED}" /tmp/fake-docker.log; then
+            echo "FAIL: docker push ${EXPECTED} not invoked"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,34 @@
+name: Test repository input sets working directory
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      BUILD_ENV_FILE: /tmp/build-env-repo.sh
+      MARKER_FILE: /tmp/marker-repo.txt
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare build env file
+        run: |
+          rm -f "$MARKER_FILE"
+          cat > "$BUILD_ENV_FILE" <<'EOF'
+          export CONDA_RUN=""
+          EOF
+      - id: action
+        uses: .
+        with:
+          repository: tests
+          script: fixtures/write-marker.sh
+      - name: Assert script ran inside the repository directory
+        run: |
+          cat "$MARKER_FILE" || { echo "FAIL: marker not created"; exit 1; }
+          if ! grep -q '^ran=yes$' "$MARKER_FILE"; then
+            echo "FAIL: script did not run"
+            exit 1
+          fi
+          if ! grep -qE '^pwd=.*/tests$' "$MARKER_FILE"; then
+            echo "FAIL: script did not run in the 'tests' subdirectory"
+            exit 1
+          fi
+          echo "PASS"

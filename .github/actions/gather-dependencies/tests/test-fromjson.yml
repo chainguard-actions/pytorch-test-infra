@@ -1,0 +1,23 @@
+name: Test output parses with fromJSON
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          venv: ''
+      - name: Assert output round-trips through fromJSON/toJSON
+        env:
+          ROUNDTRIP: ${{ toJSON(fromJSON(steps.action.outputs.dependencies)) }}
+        run: |
+          echo "roundtrip: $ROUNDTRIP"
+          NORM="$(echo "$ROUNDTRIP" | tr -d '[:space:]')"
+          if [ "$NORM" != "{}" ]; then
+            echo "FAIL: expected empty JSON object"
+            exit 1
+          fi
+          echo "PASS"

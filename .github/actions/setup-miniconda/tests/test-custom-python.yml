@@ -1,0 +1,30 @@
+name: Test custom python version and default packages
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CONDA_PLUGINS_AUTO_ACCEPT_TOS: "yes"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          python-version: "3.11"
+          default-packages: "wheel"
+      - name: Assert python 3.11 environment
+        shell: bash
+        run: |
+          ver="$($CONDA_RUN python --version 2>&1)"
+          echo "python: $ver"
+          case "$ver" in
+            "Python 3.11"*) ;;
+            *) echo "FAIL: expected Python 3.11"; exit 1 ;;
+          esac
+          if [ ! -d "${RUNNER_TEMP}/conda-python-3.11" ]; then
+            echo "FAIL: base env conda-python-3.11 missing"
+            exit 1
+          fi
+          $CONDA_RUN python -c "import wheel" || { echo "FAIL: wheel missing"; exit 1; }
+          echo "PASS"

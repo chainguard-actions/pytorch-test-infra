@@ -1,0 +1,109 @@
+name: Test container runner (/.incontainer present skips docker steps)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Mark as container runner
+        run: |
+          touch /.incontainer 2>/dev/null || sudo touch /.incontainer
+          ls -l /.incontainer
+
+      - name: Install mock binaries (curl, aws, docker, sudo)
+        run: |
+          MOCK="$RUNNER_TEMP/mockbin"
+          LOG="$RUNNER_TEMP/mock.log"
+          mkdir -p "$MOCK"
+          : > "$LOG"
+
+          REAL_CURL="$(command -v curl || echo /usr/bin/curl)"
+          cat > "$MOCK/curl" <<EOF
+          #!/bin/bash
+          case "\$*" in
+            *169.254.169.254*) exit 22 ;;
+          esac
+          exec "$REAL_CURL" "\$@"
+          EOF
+
+          cat > "$MOCK/aws" <<EOF
+          #!/bin/bash
+          echo "aws \$*" >> "$LOG"
+          if [ "\$1" = "sts" ]; then
+            printf '{\n    "Account": "210987654321",\n}\n'
+            exit 0
+          fi
+          if [ "\$1" = "ecr" ]; then
+            echo "pw-container"
+            exit 0
+          fi
+          exit 1
+          EOF
+
+          cat > "$MOCK/docker" <<EOF
+          #!/bin/bash
+          if [ "\$1" = "login" ]; then
+            pw="\$(cat)"
+            echo "docker \$* stdin=\$pw" >> "$LOG"
+            exit 0
+          fi
+          echo "docker \$*" >> "$LOG"
+          exit 0
+          EOF
+
+          cat > "$MOCK/sudo" <<'EOF'
+          #!/bin/bash
+          exec "$@"
+          EOF
+
+          chmod +x "$MOCK"/*
+          echo "$MOCK" >> "$GITHUB_PATH"
+
+      - id: action
+        uses: .
+
+      - name: Assert ECR login still happened
+        run: |
+          LOG="$RUNNER_TEMP/mock.log"
+          cat "$LOG"
+          if ! grep -q "^docker login --username AWS --password-stdin 210987654321.dkr.ecr.us-east-1.amazonaws.com stdin=pw-container" "$LOG"; then
+            echo "FAIL: docker login not called as expected"; exit 1
+          fi
+          echo "PASS"
+
+      - name: Assert docker start/cleanup steps were skipped
+        run: |
+          LOG="$RUNNER_TEMP/mock.log"
+          if grep -q "^docker system prune" "$LOG"; then
+            echo "FAIL: docker system prune should be skipped in container runner"; exit 1
+          fi
+          if grep -q "^docker version" "$LOG"; then
+            echo "FAIL: docker version check should be skipped in container runner"; exit 1
+          fi
+          echo "PASS"
+
+      - name: Assert GPU_FLAG behaviour matches device presence
+        run: |
+          echo "GPU_FLAG=${GPU_FLAG:-<unset>}"
+          if compgen -G "/dev/nvidia[0-9]" >/dev/null; then
+            [ "${GPU_FLAG:-}" = "--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all" ] || { echo "FAIL: GPU_FLAG not set"; exit 1; }
+          else
+            [ -z "${GPU_FLAG:-}" ] || { echo "FAIL: GPU_FLAG should be unset"; exit 1; }
+          fi
+          echo "PASS"
+
+      - name: Assert runner env directories exported
+        run: |
+          echo "RUNNER_ARTIFACT_DIR=$RUNNER_ARTIFACT_DIR"
+          [ "$RUNNER_ARTIFACT_DIR" = "${RUNNER_TEMP}/artifacts" ] && [ -d "$RUNNER_ARTIFACT_DIR" ] || { echo "FAIL artifacts"; exit 1; }
+          [ "$RUNNER_TEST_RESULTS_DIR" = "${RUNNER_TEMP}/test-results" ] && [ -d "$RUNNER_TEST_RESULTS_DIR" ] || { echo "FAIL test-results"; exit 1; }
+          [ "$RUNNER_DOCS_DIR" = "${RUNNER_TEMP}/docs" ] && [ -d "$RUNNER_DOCS_DIR" ] || { echo "FAIL docs"; exit 1; }
+          echo "PASS"
+
+      - name: Cleanup marker
+        if: always()
+        run: rm -f /.incontainer 2>/dev/null || sudo rm -f /.incontainer || true

@@ -1,0 +1,56 @@
+name: Test composite steps invoke driver update and nvidia-smi (fake cmd shell)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake cmd shell on PATH (Linux runner has no cmd.exe)
+        run: |
+          mkdir -p /tmp/fakebin
+          : > /tmp/fake-cmd.log
+          cat > /tmp/fakebin/cmd <<'EOF'
+          #!/bin/bash
+          # Fake cmd: record the invoked script file contents instead of running it.
+          echo "ARGS: $*" >> /tmp/fake-cmd.log
+          for arg in "$@"; do
+            p="$(echo "$arg" | sed -e 's/^CALL //I' -e 's/"//g')"
+            if [ -f "$p" ]; then
+              echo "--- script $p ---" >> /tmp/fake-cmd.log
+              cat "$p" >> /tmp/fake-cmd.log
+              echo "" >> /tmp/fake-cmd.log
+            fi
+          done
+          exit 0
+          EOF
+          chmod +x /tmp/fakebin/cmd
+          echo "/tmp/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+      - name: Assert both composite steps ran with expected commands
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "=== fake cmd log ==="
+          cat /tmp/fake-cmd.log
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success, got '$OUTCOME'"
+            exit 1
+          fi
+          if ! grep -q 'scripts\\driver_update.bat' /tmp/fake-cmd.log; then
+            echo "FAIL: driver_update.bat was not invoked"
+            exit 1
+          fi
+          if ! grep -qx 'nvidia-smi' <(tr -d '\r' < /tmp/fake-cmd.log | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'); then
+            echo "FAIL: nvidia-smi verification step was not invoked"
+            exit 1
+          fi
+          COUNT="$(grep -c '^ARGS:' /tmp/fake-cmd.log)"
+          echo "cmd invocations: $COUNT"
+          if [ "$COUNT" -ne 2 ]; then
+            echo "FAIL: expected exactly 2 cmd invocations"
+            exit 1
+          fi
+          echo "PASS"

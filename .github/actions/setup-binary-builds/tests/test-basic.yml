@@ -1,0 +1,81 @@
+name: Test basic binary build setup
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      # The "Set artifact name" step reads REPOSITORY and REF from the job env
+      REPOSITORY: actions/hello-world-javascript-action
+      REF: main
+      PACKAGE_TYPE: wheel
+      CHANNEL: nightly
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Check out pkg-helpers into $GITHUB_WORKSPACE/test-infra
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: pytorch/test-infra
+          ref: main
+          path: test-infra
+          fetch-depth: 1
+          sparse-checkout: |
+            tools/pkg-helpers
+      - id: action
+        uses: .
+        with:
+          repository: actions/hello-world-javascript-action
+          ref: main
+          submodules: "false"
+          setup-miniconda: "true"
+          python-version: "3.11"
+          cuda-version: cpu
+          arch: x86_64
+      - name: Assert repository checked out into its subdirectory
+        run: |
+          ls -la "$GITHUB_WORKSPACE/actions/hello-world-javascript-action" || true
+          if [ ! -f "$GITHUB_WORKSPACE/actions/hello-world-javascript-action/action.yml" ]; then
+            echo "FAIL: checked-out repository not found"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert ARTIFACT_NAME
+        run: |
+          echo "actual: ${ARTIFACT_NAME:-}"
+          if [ "${ARTIFACT_NAME:-}" != "actions_hello-world-javascript-action_main_3.11_cpu_x86_64" ]; then
+            echo "FAIL: unexpected ARTIFACT_NAME"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert BUILD_ENV_FILE generated
+        run: |
+          echo "BUILD_ENV_FILE: ${BUILD_ENV_FILE:-}"
+          if [ -z "${BUILD_ENV_FILE:-}" ] || [ ! -f "${BUILD_ENV_FILE}" ]; then
+            echo "FAIL: BUILD_ENV_FILE not set or missing"
+            exit 1
+          fi
+          cat "${BUILD_ENV_FILE}"
+          echo "PASS"
+      - name: Assert conda build env created
+        run: |
+          echo "CONDA_ENV: ${CONDA_ENV:-}"
+          echo "CONDA_RUN: ${CONDA_RUN:-}"
+          if [ -z "${CONDA_ENV:-}" ] || [ ! -d "${CONDA_ENV}" ]; then
+            echo "FAIL: CONDA_ENV not set or missing"
+            exit 1
+          fi
+          if [ "${CONDA_RUN:-}" != "conda run --no-capture-output -p ${CONDA_ENV}" ]; then
+            echo "FAIL: unexpected CONDA_RUN"
+            exit 1
+          fi
+          if [ ! -x "${CONDA_ENV}/bin/python" ]; then
+            echo "FAIL: python not found in CONDA_ENV"
+            exit 1
+          fi
+          VER="$("${CONDA_ENV}/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "python version: $VER"
+          if [ "$VER" != "3.11" ]; then
+            echo "FAIL: expected python 3.11"
+            exit 1
+          fi
+          echo "PASS"

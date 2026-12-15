@@ -1,0 +1,51 @@
+name: Test basic build and push
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          rm -rf /tmp/fake-docker
+          mkdir -p /tmp/fake-docker/bin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker.sh" /tmp/fake-docker/bin/docker
+          chmod +x /tmp/fake-docker/bin/docker
+          echo success > /tmp/fake-docker/mode
+          echo /tmp/fake-docker/bin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/pytorch/my-image:abc123
+      - name: Assert image output
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/pytorch/my-image:abc123" ]; then
+            echo "FAIL: expected 'ghcr.io/pytorch/my-image:abc123'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert builder registered and build args
+        run: |
+          echo "--- calls ---"; cat /tmp/fake-docker/calls.log
+          echo "--- build args ---"; cat /tmp/fake-docker/build-args.txt
+          if ! grep -qE '^buildx create --name remote-buildkit --driver remote --use tcp://buildkitd-(amd64|arm64)\.buildkit:1234$' /tmp/fake-docker/calls.log; then
+            echo "FAIL: remote builder was not registered"; exit 1
+          fi
+          count="$(cat /tmp/fake-docker/build-count)"
+          if [ "$count" != "1" ]; then echo "FAIL: expected 1 build call, got $count"; exit 1; fi
+          args=/tmp/fake-docker/build-args.txt
+          grep -Fxq -- '--tag' "$args" || { echo "FAIL: missing --tag"; exit 1; }
+          grep -Fxq -- 'ghcr.io/pytorch/my-image:abc123' "$args" || { echo "FAIL: missing tag value"; exit 1; }
+          grep -Fxq -- '--push' "$args" || { echo "FAIL: missing --push"; exit 1; }
+          grep -Fxq -- '--platform' "$args" || { echo "FAIL: missing --platform"; exit 1; }
+          grep -Exq -- 'linux/(amd64|arm64)' "$args" || { echo "FAIL: missing platform value"; exit 1; }
+          if grep -Fxq -- '--file' "$args" || grep -Fxq -- '--target' "$args"; then
+            echo "FAIL: unexpected --file/--target"; exit 1
+          fi
+          last="$(tail -n1 "$args")"
+          if [ "$last" != "." ]; then echo "FAIL: expected context '.' last, got '$last'"; exit 1; fi
+          echo "PASS"

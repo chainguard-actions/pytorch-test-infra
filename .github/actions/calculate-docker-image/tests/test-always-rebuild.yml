@@ -1,0 +1,66 @@
+name: Test always-rebuild computes tag and runs build script
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws and docker CLIs
+        run: |
+          rm -f /tmp/fake-aws.log /tmp/fake-docker.log /tmp/fake-docker-pushed /tmp/fake-build-args.txt
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          mkdir -p "$FAKEBIN"
+          cat > "$FAKEBIN/aws" <<'EOF'
+          #!/usr/bin/env bash
+          echo "aws $*" >> /tmp/fake-aws.log
+          echo "fake-password"
+          EOF
+          cat > "$FAKEBIN/docker" <<'EOF'
+          #!/usr/bin/env bash
+          echo "docker $*" >> /tmp/fake-docker.log
+          case "$1" in
+            login) cat >/dev/null; exit 0 ;;
+            manifest) [ -f /tmp/fake-docker-pushed ] && exit 0; exit 1 ;;
+            push) touch /tmp/fake-docker-pushed; exit 0 ;;
+          esac
+          exit 0
+          EOF
+          chmod +x "$FAKEBIN/aws" "$FAKEBIN/docker"
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+          chmod +x tests/fixtures/docker-build/build.sh
+      - id: action
+        uses: .
+        with:
+          docker-image-name: myimg
+          docker-build-dir: tests/fixtures/docker-build
+          docker-registry: registry.example.com
+          repo-name: myrepo
+          always-rebuild: "true"
+      - name: Assert computed image and build invocation
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          HASH=$(git rev-parse HEAD:tests/fixtures/docker-build)
+          EXPECTED="registry.example.com/myrepo/myimg:${HASH}"
+          echo "actual: $ACTUAL"
+          echo "expected: $EXPECTED"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL: docker-image mismatch"
+            exit 1
+          fi
+          if [ ! -f /tmp/fake-build-args.txt ]; then
+            echo "FAIL: build script was not invoked"
+            exit 1
+          fi
+          ARGS=$(cat /tmp/fake-build-args.txt)
+          echo "build args: $ARGS"
+          if [[ "$ARGS" != *"-t ${EXPECTED}"* ]]; then
+            echo "FAIL: build script not called with -t ${EXPECTED}"
+            exit 1
+          fi
+          if grep -q "^docker push" /tmp/fake-docker.log 2>/dev/null; then
+            echo "FAIL: image pushed although push was not requested"
+            exit 1
+          fi
+          echo "PASS"

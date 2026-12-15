@@ -1,0 +1,31 @@
+name: Test retry on connection-phase failure
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker (fails to connect twice, then succeeds)
+        run: |
+          rm -rf /tmp/fake-docker
+          mkdir -p /tmp/fake-docker/bin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker.sh" /tmp/fake-docker/bin/docker
+          chmod +x /tmp/fake-docker/bin/docker
+          echo connect-fail-twice > /tmp/fake-docker/mode
+          echo /tmp/fake-docker/bin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: ghcr.io/pytorch/retry:1
+          connect-attempts: '5'
+          connect-delay: '0'
+      - name: Assert build retried and succeeded
+        env:
+          IMAGE: ${{ steps.action.outputs.image }}
+        run: |
+          count="$(cat /tmp/fake-docker/build-count)"
+          echo "build calls: $count image: $IMAGE"
+          [ "$count" = "3" ] || { echo "FAIL: expected 3 build attempts"; exit 1; }
+          [ "$IMAGE" = "ghcr.io/pytorch/retry:1" ] || { echo "FAIL: image output"; exit 1; }
+          echo "PASS"

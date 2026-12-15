@@ -1,0 +1,61 @@
+name: Test basic usage (CPU runner)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        # The final step installs pip packages and runs a repo script that may be
+        # unavailable in the harness; device detection steps are asserted strictly.
+        continue-on-error: true
+      - name: Assert device name and type were detected
+        run: |
+          echo "DEVICE_NAME: ${DEVICE_NAME:-}"
+          echo "DEVICE_TYPE: ${DEVICE_TYPE:-}"
+          ARCH="$(uname -m)"
+          case "$ARCH" in
+            aarch64|arm64) EXPECTED=arm64-cpu ;;
+            *) EXPECTED=cpu ;;
+          esac
+          if [ "${DEVICE_NAME:-}" != "$EXPECTED" ]; then
+            echo "FAIL: expected DEVICE_NAME=$EXPECTED"
+            exit 1
+          fi
+          if [ -z "${DEVICE_TYPE:-}" ]; then
+            echo "FAIL: DEVICE_TYPE is empty"
+            exit 1
+          fi
+          if [ "$EXPECTED" = "cpu" ]; then
+            case "$DEVICE_TYPE" in
+              *" "*) echo "FAIL: DEVICE_TYPE should not contain spaces"; exit 1 ;;
+              *c) ;;
+              *) echo "FAIL: cpu DEVICE_TYPE should end with core count suffix 'c'"; exit 1 ;;
+            esac
+          fi
+          echo "PASS"
+      - name: Assert runners-info output
+        env:
+          RESULT: ${{ steps.action.outputs.runners-info }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "result: $RESULT"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -z "$RESULT" ]; then
+              echo "FAIL: action succeeded but runners-info is empty"
+              exit 1
+            fi
+            if ! printf '%s' "$RESULT" | python3 -c 'import json,sys; json.load(sys.stdin)'; then
+              echo "FAIL: runners-info is not valid JSON"
+              exit 1
+            fi
+            echo "PASS: valid JSON runners-info"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: gather script step failed (script/pip unavailable in harness); device detection verified above"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

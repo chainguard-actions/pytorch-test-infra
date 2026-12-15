@@ -1,0 +1,50 @@
+name: Test skip-wait-ssh with docker cleanup
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker and who (never prune the real host)
+        run: |
+          BIN="$RUNNER_TEMP/fakebin"
+          mkdir -p "$BIN"
+          LOG="$RUNNER_TEMP/docker-calls.log"
+          : > "$LOG"
+          cat > "$BIN/docker" <<EOF
+          #!/bin/bash
+          echo "\$*" >> "$LOG"
+          if [ "\$1" = "ps" ]; then
+            echo "abc123"
+            echo "def456"
+          fi
+          exit 0
+          EOF
+          # who would print a user if the wait step ran; record that it was called
+          cat > "$BIN/who" <<EOF
+          #!/bin/bash
+          echo "called" >> "$RUNNER_TEMP/who-calls.log"
+          exit 0
+          EOF
+          chmod +x "$BIN/docker" "$BIN/who"
+          echo "$BIN" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          skip-wait-ssh: "true"
+      - name: Assert docker cleanup commands were run
+        run: |
+          LOG="$RUNNER_TEMP/docker-calls.log"
+          echo "docker calls:"; cat "$LOG"
+          grep -qx "ps -q" "$LOG" || { echo "FAIL: docker ps -q not called"; exit 1; }
+          grep -qx "stop abc123 def456" "$LOG" || { echo "FAIL: docker stop with container ids not called"; exit 1; }
+          grep -qx "system prune -af" "$LOG" || { echo "FAIL: docker system prune -af not called"; exit 1; }
+          echo "PASS: docker cleanup commands run"
+      - name: Assert ssh wait step was skipped
+        run: |
+          if [ -f "$RUNNER_TEMP/who-calls.log" ]; then
+            echo "FAIL: who was called even though skip-wait-ssh was set"
+            exit 1
+          fi
+          echo "PASS: wait step skipped"

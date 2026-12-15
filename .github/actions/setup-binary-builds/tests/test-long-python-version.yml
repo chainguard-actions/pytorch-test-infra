@@ -1,0 +1,60 @@
+name: Test long python version and slashed ref in artifact name
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      REPOSITORY: actions/hello-world-javascript-action
+      # Slashes must be converted to underscores in ARTIFACT_NAME
+      REF: release/v1/test
+      PACKAGE_TYPE: wheel
+      CHANNEL: nightly
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Check out pkg-helpers into $GITHUB_WORKSPACE/test-infra
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: pytorch/test-infra
+          ref: main
+          path: test-infra
+          fetch-depth: 1
+          sparse-checkout: |
+            tools/pkg-helpers
+      - id: action
+        uses: .
+        with:
+          repository: actions/hello-world-javascript-action
+          ref: main
+          submodules: "false"
+          setup-miniconda: "true"
+          python-version: "3.11.9"
+          cuda-version: cu126
+          arch: aarch64
+      - name: Assert ARTIFACT_NAME shortened python version and replaced slashes
+        run: |
+          echo "actual: ${ARTIFACT_NAME:-}"
+          EXPECTED="actions_hello-world-javascript-action_release_v1_test_3.11_cu126_aarch64"
+          if [ "${ARTIFACT_NAME:-}" != "$EXPECTED" ]; then
+            echo "FAIL: expected '$EXPECTED'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert conda build env created with point python version
+        run: |
+          echo "CONDA_ENV: ${CONDA_ENV:-}"
+          if [ -z "${CONDA_ENV:-}" ] || [ ! -x "${CONDA_ENV}/bin/python" ]; then
+            echo "FAIL: CONDA_ENV python missing"
+            exit 1
+          fi
+          VER="$("${CONDA_ENV}/bin/python" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')"
+          echo "python version: $VER"
+          if [ "$VER" != "3.11.9" ]; then
+            echo "FAIL: expected python 3.11.9"
+            exit 1
+          fi
+          if [ -z "${BUILD_ENV_FILE:-}" ] || [ ! -f "${BUILD_ENV_FILE}" ]; then
+            echo "FAIL: BUILD_ENV_FILE missing"
+            exit 1
+          fi
+          echo "PASS"

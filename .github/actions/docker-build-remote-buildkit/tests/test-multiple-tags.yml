@@ -1,0 +1,43 @@
+name: Test multiple tags (comma and newline separated)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake docker
+        run: |
+          rm -rf /tmp/fake-docker
+          mkdir -p /tmp/fake-docker/bin
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-docker.sh" /tmp/fake-docker/bin/docker
+          chmod +x /tmp/fake-docker/bin/docker
+          echo success > /tmp/fake-docker/mode
+          echo /tmp/fake-docker/bin >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          tags: |
+
+            ghcr.io/pytorch/img:one , ghcr.io/pytorch/img:two
+              ghcr.io/pytorch/img:three
+      - name: Assert first tag is the image output
+        env:
+          ACTUAL: ${{ steps.action.outputs.image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "ghcr.io/pytorch/img:one" ]; then
+            echo "FAIL: expected 'ghcr.io/pytorch/img:one'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert all tags passed, trimmed
+        run: |
+          args=/tmp/fake-docker/build-args.txt
+          cat "$args"
+          n="$(grep -Fxc -- '--tag' "$args")"
+          if [ "$n" != "3" ]; then echo "FAIL: expected 3 --tag flags, got $n"; exit 1; fi
+          for t in ghcr.io/pytorch/img:one ghcr.io/pytorch/img:two ghcr.io/pytorch/img:three; do
+            grep -Fxq -- "$t" "$args" || { echo "FAIL: missing tag $t"; exit 1; }
+          done
+          echo "PASS"

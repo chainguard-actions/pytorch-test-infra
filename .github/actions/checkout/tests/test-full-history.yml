@@ -1,0 +1,34 @@
+name: Test full history checkout (fetch-depth 0)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          repository: actions/checkout
+          ref: main
+          path: full-target
+          fetch-depth: 0
+      - name: Assert full history and tags
+        run: |
+          T="$GITHUB_WORKSPACE/full-target"
+          SHALLOW="$(git -C "$T" rev-parse --is-shallow-repository)"
+          COUNT="$(git -C "$T" rev-list --count HEAD)"
+          echo "shallow: $SHALLOW count: $COUNT"
+          if [ "$SHALLOW" != "false" ]; then
+            echo "FAIL: expected non-shallow repo"
+            exit 1
+          fi
+          if [ "$COUNT" -le 10 ]; then
+            echo "FAIL: expected long history"
+            exit 1
+          fi
+          if ! git -C "$T" rev-parse -q --verify 'refs/tags/v4.1.0' >/dev/null; then
+            echo "FAIL: expected tag v4.1.0 to be fetched"
+            exit 1
+          fi
+          echo "PASS"

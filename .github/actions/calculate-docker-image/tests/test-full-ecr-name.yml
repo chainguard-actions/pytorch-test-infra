@@ -1,0 +1,49 @@
+name: Test fully-qualified ECR image name is used as-is
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake aws and docker CLIs
+        run: |
+          rm -f /tmp/fake-aws.log /tmp/fake-docker.log /tmp/fake-docker-pushed /tmp/fake-build-args.txt
+          FAKEBIN="$RUNNER_TEMP/fakebin"
+          mkdir -p "$FAKEBIN"
+          cat > "$FAKEBIN/aws" <<'EOF'
+          #!/usr/bin/env bash
+          echo "aws $*" >> /tmp/fake-aws.log
+          echo "fake-password"
+          EOF
+          cat > "$FAKEBIN/docker" <<'EOF'
+          #!/usr/bin/env bash
+          echo "docker $*" >> /tmp/fake-docker.log
+          case "$1" in
+            login) cat >/dev/null; exit 0 ;;
+            manifest) [ -f /tmp/fake-docker-pushed ] && exit 0; exit 1 ;;
+            push) touch /tmp/fake-docker-pushed; exit 0 ;;
+          esac
+          exit 0
+          EOF
+          chmod +x "$FAKEBIN/aws" "$FAKEBIN/docker"
+          echo "$FAKEBIN" >> "$GITHUB_PATH"
+          chmod +x tests/fixtures/docker-build/build.sh
+      - id: action
+        uses: .
+        with:
+          docker-image-name: registry.example.com/myrepo/myimg:fixedtag
+          docker-build-dir: tests/fixtures/docker-build
+          docker-registry: registry.example.com
+          repo-name: myrepo
+          always-rebuild: "true"
+      - name: Assert image name unchanged
+        env:
+          ACTUAL: ${{ steps.action.outputs.docker-image }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "registry.example.com/myrepo/myimg:fixedtag" ]; then
+            echo "FAIL: expected 'registry.example.com/myrepo/myimg:fixedtag'"
+            exit 1
+          fi
+          echo "PASS"
