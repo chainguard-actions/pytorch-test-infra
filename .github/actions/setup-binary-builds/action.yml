@@ -69,7 +69,7 @@ runs:
           set -euxo pipefail
           rm -rf "${REPOSITORY}"
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: chainguard-actions/actions-checkout@38b1e9e42ac1a7964ae3a8252439b6ee861161cf # v4
         with:
           repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
@@ -113,7 +113,7 @@ runs:
           echo "ARTIFACT_NAME=${ARTIFACT_NAME_SAFE}" >> "${GITHUB_ENV}"
       - name: Setup miniconda (for pytorch_pkg_helpers)
         if: ${{ inputs.setup-miniconda == 'true' }}
-        uses: conda-incubator/setup-miniconda@505e6394dae86d6a5c7fbb6e3fb8938e3e863830 # v3.1.1
+        uses: chainguard-actions/conda-incubator-setup-miniconda@020f6b898f7e61305b492107da9a874d48a28e8f # v3.1.1
         with:
           miniconda-version: "latest"
           python-version: "3.11"
