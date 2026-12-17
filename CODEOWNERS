@@ -1,0 +1,13 @@
+# GitHub uses the LAST matching pattern for a path, and an unanchored pattern matches at
+# any depth. Several unrelated directories in this repo are also named `greenlight` (under
+# `.claude/hooks/` and under `torchci/`), so every pattern here is root-anchored to keep
+# one area's owners off the others.
+
+/.claude/hooks/greenlight/          @jeanschmidt @huydhn @izaitsevfb @jathu
+/.github/workflows/greenlight-*.yml @jeanschmidt @huydhn @izaitsevfb @jathu
+
+/greenlight/                        @jeanschmidt @huydhn @izaitsevfb @jathu
+
+/tools/quick_start/                 @albanD @atalman @zxiiro @NicolasHug @georgehong @jeanschmidt @huydhn @izaitsevfb @jathu @scotts
+
+/.github/actions/greenlight-config-check/  @jeanschmidt @huydhn @izaitsevfb @jathu
