@@ -1,0 +1,17 @@
+{
+  "owner": "pytorch",
+  "repo": "test-infra",
+  "version": "v20261218-031306",
+  "path": ".github/actions/checkout",
+  "commit_sha": "f069e0f4371ec93daa120bdf98fdfc22ace12317",
+  "url": "https://github.com/pytorch/test-infra",
+  "policy_sha": "374911c4be584df24e6da57af2d990570ef0f859",
+  "test_policy_sha": "843adf9e4b8f85d0c08b27b9d0b09dd094b54702",
+  "test_agent_version": "2",
+  "harden_agent_version": "2",
+  "dist_artifact": {
+    "gcs_uri": "gs://patch-actions-node-artifacts/dist-artifacts/pytorch/test-infra/v20261218-031306/sha256-bf3355ea0cca675cafab71d14d98ab1d3b7bafd712762b80c19c74b1f018a4b9.tar.gz",
+    "sha256": "bf3355ea0cca675cafab71d14d98ab1d3b7bafd712762b80c19c74b1f018a4b9",
+    "size_bytes": 315555
+  }
+}
