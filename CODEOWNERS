@@ -1,0 +1,24 @@
+# GitHub uses the LAST matching pattern for a path, and an unanchored pattern matches at
+# any depth. Several unrelated directories in this repo are also named `greenlight` (under
+# `.claude/hooks/` and under `torchci/`), so every pattern here is root-anchored to keep
+# one area's owners off the others.
+
+/.claude/hooks/greenlight/          @jeanschmidt @huydhn @izaitsevfb @jathu
+/.github/workflows/greenlight-*.yml @jeanschmidt @huydhn @izaitsevfb @jathu
+/.github/workflows/_greenlight-*.yml @jeanschmidt @huydhn @izaitsevfb @jathu
+/.github/scripts/greenlight_policy_replay_* @jeanschmidt @huydhn @izaitsevfb @jathu
+
+/greenlight/                        @jeanschmidt @huydhn @izaitsevfb @jathu
+
+/tools/quick_start/                 @albanD @atalman @zxiiro @NicolasHug @georgehong @jeanschmidt @huydhn @izaitsevfb @jathu @scotts
+
+/.github/actions/greenlight-config-check/  @jeanschmidt @huydhn @izaitsevfb @jathu
+
+/torchci/lib/greenlight/oidc.ts             @jeanschmidt @huydhn @izaitsevfb @jathu
+/torchci/pages/api/greenlight/policy-replay.ts  @jeanschmidt @huydhn @izaitsevfb @jathu
+
+/tools/torchci/greenlight_replay/           @jeanschmidt @huydhn @izaitsevfb
+/tools/torchci/greenlight_decisions/        @jeanschmidt @huydhn @izaitsevfb
+/tools/torchci/tests/greenlight_replay/     @jeanschmidt @huydhn @izaitsevfb
+/tools/torchci/tests/greenlight_decisions/  @jeanschmidt @huydhn @izaitsevfb
+/torchci/test/greenlightPolicyReplayApi.test.ts  @jeanschmidt @huydhn @izaitsevfb
